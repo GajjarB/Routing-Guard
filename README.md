@@ -4,7 +4,7 @@ Read-only full-stack MVP for validating SAP routing and BOM master data from Dat
 
 ## Problem
 
-Business users need SAP routing/BOM quality checks without writing Python, SQL, or changing SAP data directly. This app loads exported CA03/CS03 Excel files, understands SAP-style column names, generates deterministic validation rules, runs safe SQL against DuckDB, and reports traceable issues with business explanations.
+Business users need SAP routing/BOM quality checks without writing Python, SQL, or changing SAP data directly. This app loads exported CA03/CS03 Excel files, understands SAP-style column names, generates deterministic validation rules, turns plain-English validation ideas into safe SQL rules, runs safe SQL against DuckDB, and reports traceable issues with business explanations.
 
 The system never writes to SAP. It only reads local Excel extracts and reports suspected problems.
 
@@ -64,6 +64,23 @@ Rule Agent combines built-in rules with deterministic generated rules from known
 - unit of measure fields
 - scrap fields
 
+Natural Language Rule Agent lets a user type a validation idea such as:
+
+```text
+Find routing operations where final inspection has zero employees or zero time
+```
+
+It maps known business terms to SAP fields without paid APIs:
+
+- final inspection / ENDPRUEFUNG -> `Operation_short_text_PLPO_LTXA1`
+- employee / worker count -> `Number_of_employees_PLPO_ANZMA`
+- time / machine time / setup time -> `Standard_Value_PLPO_VGW01-03`
+- work center -> `Object_ID_PLPO_ARBID`
+- base quantity -> `Base_Quantity_PLPO_BMSCH`
+- BOM component quantity -> `Component_Quantity_STPO_MENGE`
+- scrap -> `Component_Scrap__STPO_AUSCH` / `Operation_Scrap_in__STPO_AVOAU`
+- unit -> `Component_UoM_STPO_MEINS`
+
 SQL Safety Agent enforces:
 
 - only `SELECT`
@@ -73,6 +90,8 @@ SQL Safety Agent enforces:
 - preview `LIMIT 500` added
 
 Execution Agent runs safe SQL in DuckDB.
+
+Governance Agent stores safe generated rules as active history records. Natural-language rules are stored with `created_by = nl_rule_agent`.
 
 Report Agent writes `example_report.json` and returns issues with:
 
@@ -107,6 +126,12 @@ Generated:
 - `AGENT_BOM_COMPONENT_UOM_MISSING`
 - `AGENT_BOM_COMPONENT_SCRAP_ZERO`
 
+Natural-language generated rules:
+
+- created from the Create Rule page or `POST /generate-rule-from-text`
+- automatically saved if safety and quality checks pass
+- included in future `/run-all` executions
+
 ## Governance
 
 `GET /governance` returns rule history and quality warnings. Governance metadata is stored in DuckDB:
@@ -124,18 +149,59 @@ Generated:
 
 The Governance page shows duplicate, overlap, and possible contradiction warnings from the Rule Quality Checker.
 
+Natural-language rules appear in Governance with origin `natural language`, version `1`, active status, SQL, source fields, last run time, and issue count.
+
+Rules also expose:
+
+- confidence: `high`, `medium`, or `low`
+- automation risk: `low`, `medium`, or `high`
+- example issue
+- recommended business action
+
 ## API
 
 - `POST /upload`
 - `GET /schema`
 - `GET /rules`
+- `POST /demo-reset`
+- `POST /generate-rule-from-text`
 - `POST /run-rule/{rule_id}`
 - `POST /run-all`
 - `GET /report`
+- `GET /report/export`
 - `GET /governance`
 - `POST /simulate-scheduled-run`
 
 Scheduled simulation returns a Monday 08:00 run summary. No real cron is installed.
+
+Example natural-language rule request:
+
+```powershell
+Invoke-RestMethod -Method Post http://127.0.0.1:8000/generate-rule-from-text `
+  -ContentType "application/json" `
+  -Body '{"rule_text":"Find routing operations where final inspection has zero employees or zero time"}'
+```
+
+Response includes generated SQL, source fields, quality warnings, saved status, and preview rows. No approval button exists; safe rules are saved automatically.
+
+`POST /demo-reset` makes demos repeatable. It removes natural-language rules, clears the latest report, reloads sample Excel files, and restores only built-in plus deterministic generated rules.
+
+`GET /report/export` downloads latest issues as CSV with rule, severity, material, routing group, operation, component, wrong value, expected logic, source fields, and recommended action.
+
+## 3-Minute Demo Script
+
+1. Dashboard: show rule counts, issue counts, last run, and latest rule created.
+2. Schema Explorer: show SAP-style parsing from Excel columns into SAP table/field/business area.
+3. Run all rules: click `Run all`, then show Results with material, routing/BOM, wrong value, expected logic, and recommended action.
+4. Governance: show rule history, confidence, automation risk, source fields, last issue count, and duplicate/overlap warnings.
+5. Create Rule: type `Find routing operations where final inspection has zero employees or zero time`; show generated SQL, source fields, no quality warnings, preview rows, and auto-save status.
+6. Report/export: return to Results and click `Export CSV`.
+
+Optional before presenting:
+
+```powershell
+Invoke-RestMethod -Method Post http://127.0.0.1:8000/demo-reset
+```
 
 ## Tests
 
@@ -143,4 +209,4 @@ Scheduled simulation returns a Monday 08:00 run summary. No real cron is install
 python -m pytest backend/tests
 ```
 
-Tests cover SQL safety, schema parsing, built-in rules, generated rule SQL, governance, scheduled simulation, and `/run-all`.
+Tests cover SQL safety, schema parsing, built-in rules, deterministic generated SQL, natural-language rule creation, unsafe text blocking, governance storage, scheduled simulation, and `/run-all`.

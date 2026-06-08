@@ -1,0 +1,67 @@
+- main [ref=e3]:
+  - generic [ref=e4]:
+    - generic [ref=e5]:
+      - heading "Wieland Data Validation Agent" [level=1] [ref=e6]
+      - paragraph [ref=e7]: Read-only SAP routing/BOM checks from Excel exports, DuckDB, and safe SQL.
+    - generic [ref=e8]:
+      - generic "Upload CA03/CS03 Excel" [ref=e9] [cursor=pointer]:
+        - img [ref=e10]
+      - button "Refresh" [ref=e14] [cursor=pointer]:
+        - img [ref=e15]
+      - button "Run all" [ref=e20] [cursor=pointer]:
+        - img [ref=e21]
+        - text: Run all
+      - button "Schedule sim" [ref=e23] [cursor=pointer]:
+        - img [ref=e24]
+        - text: Schedule sim
+      - button "Demo reset" [ref=e27] [cursor=pointer]:
+        - img [ref=e28]
+        - text: Demo reset
+  - navigation [ref=e31]:
+    - button "Dashboard" [ref=e32] [cursor=pointer]:
+      - img [ref=e33]
+      - text: Dashboard
+    - button "Schema" [ref=e37] [cursor=pointer]:
+      - img [ref=e38]
+      - text: Schema
+    - button "Rules" [ref=e41] [cursor=pointer]:
+      - img [ref=e42]
+      - text: Rules
+    - button "Create Rule" [ref=e45] [cursor=pointer]:
+      - img [ref=e46]
+      - text: Create Rule
+    - button "Governance" [ref=e48] [cursor=pointer]:
+      - img [ref=e49]
+      - text: Governance
+    - button "Results" [ref=e53] [cursor=pointer]:
+      - img [ref=e54]
+      - text: Results
+  - generic [ref=e56]:
+    - generic [ref=e57]:
+      - generic [ref=e58]:
+        - generic [ref=e59]: Built-in rules
+        - strong [ref=e60]: "0"
+      - generic [ref=e61]:
+        - generic [ref=e62]: Deterministic rules
+        - strong [ref=e63]: "0"
+      - generic [ref=e64]:
+        - generic [ref=e65]: NL rules
+        - strong [ref=e66]: "0"
+      - generic [ref=e67]:
+        - generic [ref=e68]: Active rules
+        - strong [ref=e69]: "0"
+      - generic [ref=e70]:
+        - generic [ref=e71]: Total issues
+        - strong [ref=e72]: "0"
+      - generic [ref=e73]:
+        - generic [ref=e74]: Critical
+        - strong [ref=e75]: "0"
+      - generic [ref=e76]:
+        - generic [ref=e77]: Warnings
+        - strong [ref=e78]: "0"
+    - generic [ref=e79]:
+      - heading "Last run" [level=2] [ref=e80]
+      - paragraph [ref=e81]: No validation run yet.
+    - generic [ref=e82]:
+      - heading "Latest rule created" [level=2] [ref=e83]
+      - paragraph [ref=e84]: No rule history yet.

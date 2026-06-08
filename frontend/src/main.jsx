@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { AlertTriangle, Database, FileUp, History, ListChecks, Play, PlusCircle, RefreshCw, Search, Timer } from "lucide-react";
+import { AlertTriangle, Database, Download, FileUp, History, ListChecks, Play, PlusCircle, RefreshCw, RotateCcw, Search, Timer } from "lucide-react";
 import "./styles.css";
 
 const API = "http://127.0.0.1:8000";
@@ -80,6 +80,20 @@ function App() {
     }
   };
 
+  const demoReset = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await api("/demo-reset", { method: "POST" });
+      await load();
+      setTab("dashboard");
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const upload = async (event) => {
     const files = Array.from(event.target.files || []);
     if (!files.length) return;
@@ -123,6 +137,9 @@ function App() {
           </button>
           <button onClick={simulateScheduledRun} disabled={busy}>
             <Timer size={18} /> Schedule sim
+          </button>
+          <button onClick={demoReset} disabled={busy}>
+            <RotateCcw size={18} /> Demo reset
           </button>
         </div>
       </header>
@@ -315,6 +332,8 @@ function Governance({ governance }) {
                 <th>Created</th>
                 <th>Last run</th>
                 <th>Last issues</th>
+                <th>Confidence</th>
+                <th>Risk</th>
                 <th>Source fields</th>
                 <th>Warnings</th>
               </tr>
@@ -329,6 +348,8 @@ function Governance({ governance }) {
                   <td>{rule.created_at}</td>
                   <td>{rule.last_run_at || "-"}</td>
                   <td>{rule.last_issue_count}</td>
+                  <td>{rule.confidence}</td>
+                  <td>{rule.automation_risk}</td>
                   <td>{(rule.source_fields || []).join(", ")}</td>
                   <td>{(rule.quality_warnings || []).map((w) => w.type).join(", ")}</td>
                 </tr>
@@ -377,9 +398,32 @@ function Rules({ rules }) {
           <div className="ruleHeader">
             <h2>{rule.name}</h2>
             <span className={`badge ${rule.severity}`}>{rule.severity}</span>
+            <span className="badge">confidence: {rule.confidence}</span>
+            <span className="badge">risk: {rule.automation_risk}</span>
             <span className="badge">{rule.active ? "active" : "inactive"}</span>
           </div>
-          <p>{rule.explanation}</p>
+          <div className="explainGrid">
+            <div>
+              <strong>What it checks</strong>
+              <p>{rule.what_it_checks || rule.explanation}</p>
+            </div>
+            <div>
+              <strong>Why it matters</strong>
+              <p>{rule.why_it_matters || rule.business_impact || rule.explanation}</p>
+            </div>
+            <div>
+              <strong>SAP tables/fields</strong>
+              <p>{(rule.sap_fields || rule.source_fields || rule.columns || []).join(", ")}</p>
+            </div>
+            <div>
+              <strong>Example issue</strong>
+              <p>{rule.example_issue || "A source row violates this rule."}</p>
+            </div>
+            <div>
+              <strong>Recommended action</strong>
+              <p>{rule.recommended_action || "Review source SAP data through governed maintenance."}</p>
+            </div>
+          </div>
           <pre>{rule.sql.trim()}</pre>
         </div>
       ))}
@@ -388,9 +432,18 @@ function Rules({ rules }) {
 }
 
 function Results({ issues }) {
+  const exportCsv = () => {
+    window.location.href = `${API}/report/export`;
+  };
+
   return (
     <section className="panel">
-      <h2>Validation issues</h2>
+      <div className="sectionHeader">
+        <h2>Validation issues</h2>
+        <button onClick={exportCsv}>
+          <Download size={18} /> Export CSV
+        </button>
+      </div>
       <div className="tableWrap">
         <table>
           <thead>
@@ -404,6 +457,8 @@ function Results({ issues }) {
               <th>Expected logic</th>
               <th>SAP source</th>
               <th>Severity</th>
+              <th>Confidence</th>
+              <th>Risk</th>
               <th>Explanation</th>
               <th>Action</th>
             </tr>
@@ -420,13 +475,15 @@ function Results({ issues }) {
                 <td>{issue.expected_logic}</td>
                 <td>{issue.source_sap_table}.{issue.source_sap_field}</td>
                 <td><span className={`badge ${issue.severity}`}>{issue.severity}</span></td>
+                <td>{issue.confidence}</td>
+                <td>{issue.automation_risk}</td>
                 <td>{issue.business_explanation}</td>
                 <td>{issue.recommended_action}</td>
               </tr>
             ))}
             {!issues.length && (
               <tr>
-                <td colSpan="11" className="empty">No issues loaded. Run validations.</td>
+                <td colSpan="13" className="empty">No issues loaded. Run validations.</td>
               </tr>
             )}
           </tbody>

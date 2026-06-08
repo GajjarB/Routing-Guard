@@ -1,0 +1,100 @@
+- main [ref=e3]:
+  - generic [ref=e4]:
+    - generic [ref=e5]:
+      - heading "Wieland Data Validation Agent" [level=1] [ref=e6]
+      - paragraph [ref=e7]: Read-only SAP routing/BOM checks from Excel exports, DuckDB, and safe SQL.
+    - generic [ref=e8]:
+      - generic "Upload CA03/CS03 Excel" [ref=e9] [cursor=pointer]:
+        - img [ref=e10]
+      - button "Refresh" [ref=e14] [cursor=pointer]:
+        - img [ref=e15]
+      - button "Run all" [ref=e20] [cursor=pointer]:
+        - img [ref=e21]
+        - text: Run all
+      - button "Schedule sim" [ref=e23] [cursor=pointer]:
+        - img [ref=e24]
+        - text: Schedule sim
+  - navigation [ref=e27]:
+    - button "Dashboard" [ref=e28] [cursor=pointer]:
+      - img [ref=e29]
+      - text: Dashboard
+    - button "Schema" [ref=e33] [cursor=pointer]:
+      - img [ref=e34]
+      - text: Schema
+    - button "Rules" [ref=e37] [cursor=pointer]:
+      - img [ref=e38]
+      - text: Rules
+    - button "Create Rule" [ref=e41] [cursor=pointer]:
+      - img [ref=e42]
+      - text: Create Rule
+    - button "Governance" [ref=e44] [cursor=pointer]:
+      - img [ref=e45]
+      - text: Governance
+    - button "Results" [ref=e49] [cursor=pointer]:
+      - img [ref=e50]
+      - text: Results
+  - generic [ref=e81]:
+    - generic [ref=e82]:
+      - heading "Create validation rule" [level=2] [ref=e83]
+      - generic [ref=e84]: Plain-English validation idea
+      - textbox "Plain-English validation idea" [ref=e85]: Find routing operations where final inspection has zero employees or zero time
+      - generic [ref=e86]:
+        - button "Generating" [disabled] [ref=e90]:
+          - img [ref=e88]
+          - text: Generating
+        - generic [ref=e91]: Saved as active rule
+    - generic [ref=e92]:
+      - generic [ref=e93]:
+        - heading "NL final inspection workload check" [level=2] [ref=e94]
+        - generic [ref=e95]: critical
+        - generic [ref=e96]: auto-saved
+      - paragraph [ref=e97]: Business-authored rule for final inspection operations with missing employee count or standard time.
+      - paragraph [ref=e98]: Final inspection without labor or time can understate capacity, cost, and inspection effort.
+      - generic [ref=e99]:
+        - generic [ref=e100]: Material_MAPL_MATNR
+        - generic [ref=e101]: Group_PLPO_PLNNR
+        - generic [ref=e102]: Activity_PLPO_VORNR
+        - generic [ref=e103]: Operation_short_text_PLPO_LTXA1
+        - generic [ref=e104]: Number_of_employees_PLPO_ANZMA
+        - generic [ref=e105]: Standard_Value_PLPO_VGW01
+        - generic [ref=e106]: Standard_Value_PLPO_VGW02
+        - generic [ref=e107]: Standard_Value_PLPO_VGW03
+    - generic [ref=e108]:
+      - heading "SQL" [level=2] [ref=e109]
+      - generic [ref=e110]: SELECT Material_MAPL_MATNR AS material, Group_PLPO_PLNNR AS routing_group, Activity_PLPO_VORNR AS operation_number, NULL AS bom_component, CONCAT('Employees=', COALESCE(CAST(Number_of_employees_PLPO_ANZMA AS VARCHAR), 'NULL'), ', VGW01=', COALESCE(CAST(Standard_Value_PLPO_VGW01 AS VARCHAR), 'NULL'), ', VGW02=', COALESCE(CAST(Standard_Value_PLPO_VGW02 AS VARCHAR), 'NULL'), ', VGW03=', COALESCE(CAST(Standard_Value_PLPO_VGW03 AS VARCHAR), 'NULL')) AS wrong_value, 'Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01 / Standard_Value_PLPO_VGW02 / Standard_Value_PLPO_VGW03' AS source_field FROM routing WHERE ( UPPER(COALESCE(Operation_short_text_PLPO_LTXA1, '')) LIKE '%ENDPRÜFUNG%' OR UPPER(COALESCE(Operation_short_text_PLPO_LTXA1, '')) LIKE '%ENDPRUEFUNG%' OR UPPER(COALESCE(Operation_short_text_PLPO_LTXA1, '')) LIKE '%FINAL INSPECTION%' ) AND ( COALESCE(TRY_CAST(Number_of_employees_PLPO_ANZMA AS DOUBLE), 0) = 0 OR ( COALESCE(TRY_CAST(Standard_Value_PLPO_VGW01 AS DOUBLE), 0) = 0 AND COALESCE(TRY_CAST(Standard_Value_PLPO_VGW02 AS DOUBLE), 0) = 0 AND COALESCE(TRY_CAST(Standard_Value_PLPO_VGW03 AS DOUBLE), 0) = 0 ) )
+    - generic [ref=e111]:
+      - heading "Quality warnings" [level=2] [ref=e112]
+      - paragraph [ref=e114]: No quality warnings.
+    - generic [ref=e115]:
+      - heading "Preview rows" [level=2] [ref=e116]
+      - table [ref=e118]:
+        - rowgroup [ref=e119]:
+          - row "material routing_group operation_number bom_component wrong_value source_field" [ref=e120]:
+            - columnheader "material" [ref=e121]
+            - columnheader "routing_group" [ref=e122]
+            - columnheader "operation_number" [ref=e123]
+            - columnheader "bom_component" [ref=e124]
+            - columnheader "wrong_value" [ref=e125]
+            - columnheader "source_field" [ref=e126]
+        - rowgroup [ref=e127]:
+          - row "501009160 50297784 60 Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0 Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01 / Standard_Value_PLPO_VGW02 / Standard_Value_PLPO_VGW03" [ref=e128]:
+            - cell "501009160" [ref=e129]
+            - cell "50297784" [ref=e130]
+            - cell "60" [ref=e131]
+            - cell [ref=e132]
+            - cell "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0" [ref=e133]
+            - cell "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01 / Standard_Value_PLPO_VGW02 / Standard_Value_PLPO_VGW03" [ref=e134]
+          - row "501009160 50005359 60 Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0 Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01 / Standard_Value_PLPO_VGW02 / Standard_Value_PLPO_VGW03" [ref=e135]:
+            - cell "501009160" [ref=e136]
+            - cell "50005359" [ref=e137]
+            - cell "60" [ref=e138]
+            - cell [ref=e139]
+            - cell "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0" [ref=e140]
+            - cell "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01 / Standard_Value_PLPO_VGW02 / Standard_Value_PLPO_VGW03" [ref=e141]
+          - row "501206880 50247389 50 Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0 Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01 / Standard_Value_PLPO_VGW02 / Standard_Value_PLPO_VGW03" [ref=e142]:
+            - cell "501206880" [ref=e143]
+            - cell "50247389" [ref=e144]
+            - cell "50" [ref=e145]
+            - cell [ref=e146]
+            - cell "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0" [ref=e147]
+            - cell "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01 / Standard_Value_PLPO_VGW02 / Standard_Value_PLPO_VGW03" [ref=e148]

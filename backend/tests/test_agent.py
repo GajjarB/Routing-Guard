@@ -96,7 +96,7 @@ def test_invalid_natural_language_rule_text(client):
 def test_unsafe_natural_language_rule_text_blocked(client):
     response = client.post("/generate-rule-from-text", json={"rule_text": "Delete bad routing rows from SAP"})
     assert response.status_code == 400
-    assert "read-only" in response.text.lower() or "mutation" in response.text.lower()
+    assert "unsafe" in response.text.lower()
 
 
 def test_natural_language_generated_sql_is_select_only(client):
@@ -129,3 +129,65 @@ def test_natural_language_rule_appears_in_run_all(client):
     ).json()
     report = client.post("/run-all").json()
     assert created["rule_id"] in report["groups"]
+
+
+def test_demo_reset_clears_natural_language_rules_and_report(client):
+    client.post(
+        "/generate-rule-from-text",
+        json={"rule_text": "Find routing operations where final inspection has zero employees or zero time"},
+    )
+    reset = client.post("/demo-reset")
+    assert reset.status_code == 200
+    payload = reset.json()
+    assert payload["natural_language_rules"] == 0
+    assert payload["active_rules"] == 11
+    governance = client.get("/governance").json()
+    assert not [rule for rule in governance["rules"] if rule["created_by"] == "nl_rule_agent"]
+    report = client.get("/report").json()
+    assert report["summary"]["total"] == 0
+
+
+def test_export_report_csv(client):
+    client.post("/run-all")
+    response = client.get("/report/export")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/csv")
+    text = response.text
+    assert "rule_name,severity,material,routing_group,operation,bom_component" in text
+    assert "recommended_action" in text
+
+
+def test_confidence_and_risk_fields(client):
+    payload = client.get("/rules").json()
+    assert payload
+    for rule in payload:
+        assert rule["confidence"] in {"high", "medium", "low"}
+        assert rule["automation_risk"] in {"low", "medium", "high"}
+    governance = client.get("/governance").json()
+    assert all(rule["confidence"] for rule in governance["rules"])
+    assert all(rule["automation_risk"] for rule in governance["rules"])
+
+
+def test_helpful_invalid_natural_language_messages(client):
+    vague = client.post("/generate-rule-from-text", json={"rule_text": "check stuff"})
+    assert vague.status_code == 400
+    assert "too vague" in vague.text.lower()
+    unsafe = client.post("/generate-rule-from-text", json={"rule_text": "Update SAP routing employee count"})
+    assert unsafe.status_code == 400
+    assert "unsafe" in unsafe.text.lower()
+    setup = client.post("/generate-rule-from-text", json={"rule_text": "Find setup time that is missing"})
+    assert setup.status_code == 400
+    assert "setup time" in setup.text.lower()
+
+
+def test_run_all_after_demo_reset(client):
+    client.post(
+        "/generate-rule-from-text",
+        json={"rule_text": "Find routing operations where final inspection has zero employees or zero time"},
+    )
+    client.post("/demo-reset")
+    response = client.post("/run-all")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["summary"]["total"] >= 0
+    assert not [rule_id for rule_id in payload["groups"] if rule_id.startswith("NL_")]

@@ -45,11 +45,16 @@ h2 {
   margin-top: 6px;
 }
 
-.actions, .tabs, .ruleHeader {
+.actions, .tabs, .ruleHeader, .sectionHeader {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.sectionHeader {
+  justify-content: space-between;
+  margin-bottom: 12px;
 }
 
 button, .iconButton {
@@ -197,7 +202,7 @@ pre {
 
 table {
   width: 100%;
-  min-width: 1420px;
+  min-width: 1580px;
   border-collapse: collapse;
   font-size: 13px;
 }
@@ -296,6 +301,25 @@ button:focus-visible,
   gap: 8px;
   flex-wrap: wrap;
   margin-top: 12px;
+}
+
+.explainGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.explainGrid > div {
+  border-top: 1px solid #edf1f5;
+  padding-top: 10px;
+}
+
+.explainGrid strong {
+  display: block;
+  color: #344252;
+  font-size: 13px;
+  margin-bottom: 4px;
 }
 
 @media (max-width: 760px) {

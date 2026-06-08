@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-06-08T11:03:48.200236+00:00",
+  "generated_at": "2026-06-08T14:22:17.944636+00:00",
   "summary": {
     "total": 31,
     "critical": 8,
@@ -23,6 +23,18 @@
       "source_sap_field": "ANZMA",
       "business_explanation": "Final inspection operations need labor or standard time. Zero or blank values can understate capacity and costing.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Material_MAPL_MATNR",
+        "Group_PLPO_PLNNR",
+        "Activity_PLPO_VORNR",
+        "Operation_short_text_PLPO_LTXA1",
+        "Number_of_employees_PLPO_ANZMA",
+        "Standard_Value_PLPO_VGW01",
+        "Standard_Value_PLPO_VGW02",
+        "Standard_Value_PLPO_VGW03"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": "ENDPR\u00dcFUNG",
       "raw": {
         "material": 501009160,
@@ -50,6 +62,18 @@
       "source_sap_field": "ANZMA",
       "business_explanation": "Final inspection operations need labor or standard time. Zero or blank values can understate capacity and costing.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Material_MAPL_MATNR",
+        "Group_PLPO_PLNNR",
+        "Activity_PLPO_VORNR",
+        "Operation_short_text_PLPO_LTXA1",
+        "Number_of_employees_PLPO_ANZMA",
+        "Standard_Value_PLPO_VGW01",
+        "Standard_Value_PLPO_VGW02",
+        "Standard_Value_PLPO_VGW03"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": "ENDPR\u00dcFUNG",
       "raw": {
         "material": 501009160,
@@ -77,6 +101,18 @@
       "source_sap_field": "ANZMA",
       "business_explanation": "Final inspection operations need labor or standard time. Zero or blank values can understate capacity and costing.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Material_MAPL_MATNR",
+        "Group_PLPO_PLNNR",
+        "Activity_PLPO_VORNR",
+        "Operation_short_text_PLPO_LTXA1",
+        "Number_of_employees_PLPO_ANZMA",
+        "Standard_Value_PLPO_VGW01",
+        "Standard_Value_PLPO_VGW02",
+        "Standard_Value_PLPO_VGW03"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": "ENDPR\u00dcFUNG",
       "raw": {
         "material": 501206880,
@@ -104,6 +140,15 @@
       "source_sap_field": "ANZMA",
       "business_explanation": "Same work center/object ID has different employee counts across routing versions or groups.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Object_ID_PLPO_ARBID",
+        "Number_of_employees_PLPO_ANZMA",
+        "Routing_Version_PLPO_VERSN",
+        "Group_PLPO_PLNNR",
+        "Activity_PLPO_VORNR"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": 10000186,
       "raw": {
         "material": 501009160,
@@ -131,6 +176,15 @@
       "source_sap_field": "ANZMA",
       "business_explanation": "Same work center/object ID has different employee counts across routing versions or groups.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Object_ID_PLPO_ARBID",
+        "Number_of_employees_PLPO_ANZMA",
+        "Routing_Version_PLPO_VERSN",
+        "Group_PLPO_PLNNR",
+        "Activity_PLPO_VORNR"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": 10000186,
       "raw": {
         "material": 501009160,
@@ -158,6 +212,15 @@
       "source_sap_field": "ANZMA",
       "business_explanation": "Same work center/object ID has different employee counts across routing versions or groups.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Object_ID_PLPO_ARBID",
+        "Number_of_employees_PLPO_ANZMA",
+        "Routing_Version_PLPO_VERSN",
+        "Group_PLPO_PLNNR",
+        "Activity_PLPO_VORNR"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": 10005518,
       "raw": {
         "material": 501009160,
@@ -185,6 +248,15 @@
       "source_sap_field": "ANZMA",
       "business_explanation": "Same work center/object ID has different employee counts across routing versions or groups.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Object_ID_PLPO_ARBID",
+        "Number_of_employees_PLPO_ANZMA",
+        "Routing_Version_PLPO_VERSN",
+        "Group_PLPO_PLNNR",
+        "Activity_PLPO_VORNR"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": 10005518,
       "raw": {
         "material": 501009160,
@@ -212,6 +284,15 @@
       "source_sap_field": "ANZMA",
       "business_explanation": "Same work center/object ID has different employee counts across routing versions or groups.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Object_ID_PLPO_ARBID",
+        "Number_of_employees_PLPO_ANZMA",
+        "Routing_Version_PLPO_VERSN",
+        "Group_PLPO_PLNNR",
+        "Activity_PLPO_VORNR"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": 10000186,
       "raw": {
         "material": 501206880,
@@ -239,6 +320,14 @@
       "source_sap_field": "BMSCH",
       "business_explanation": "Same material/routing group mixes base quantities such as 1 and 1000, often causing wrong activity scaling.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Material_MAPL_MATNR",
+        "Base_Quantity_PLPO_BMSCH",
+        "Base_Quantity_PLKO_BMSCH",
+        "Group_PLPO_PLNNR"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": "Routing base quantity",
       "raw": {
         "material": 501009160,
@@ -266,6 +355,14 @@
       "source_sap_field": "BMSCH",
       "business_explanation": "Same material/routing group mixes base quantities such as 1 and 1000, often causing wrong activity scaling.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Material_MAPL_MATNR",
+        "Base_Quantity_PLPO_BMSCH",
+        "Base_Quantity_PLKO_BMSCH",
+        "Group_PLPO_PLNNR"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": "Routing base quantity",
       "raw": {
         "material": 501009160,
@@ -293,6 +390,14 @@
       "source_sap_field": "BMSCH",
       "business_explanation": "Same material/routing group mixes base quantities such as 1 and 1000, often causing wrong activity scaling.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Material_MAPL_MATNR",
+        "Base_Quantity_PLPO_BMSCH",
+        "Base_Quantity_PLKO_BMSCH",
+        "Group_PLPO_PLNNR"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": "Routing base quantity",
       "raw": {
         "material": 501009160,
@@ -320,6 +425,14 @@
       "source_sap_field": "BMSCH",
       "business_explanation": "Same material/routing group mixes base quantities such as 1 and 1000, often causing wrong activity scaling.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Material_MAPL_MATNR",
+        "Base_Quantity_PLPO_BMSCH",
+        "Base_Quantity_PLKO_BMSCH",
+        "Group_PLPO_PLNNR"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": "Routing base quantity",
       "raw": {
         "material": 501009160,
@@ -347,6 +460,14 @@
       "source_sap_field": "BMSCH",
       "business_explanation": "Same material/routing group mixes base quantities such as 1 and 1000, often causing wrong activity scaling.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Material_MAPL_MATNR",
+        "Base_Quantity_PLPO_BMSCH",
+        "Base_Quantity_PLKO_BMSCH",
+        "Group_PLPO_PLNNR"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": "Routing base quantity",
       "raw": {
         "material": 501009160,
@@ -374,6 +495,14 @@
       "source_sap_field": "BMSCH",
       "business_explanation": "Same material/routing group mixes base quantities such as 1 and 1000, often causing wrong activity scaling.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Material_MAPL_MATNR",
+        "Base_Quantity_PLPO_BMSCH",
+        "Base_Quantity_PLKO_BMSCH",
+        "Group_PLPO_PLNNR"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": "Routing base quantity",
       "raw": {
         "material": 501009160,
@@ -401,6 +530,14 @@
       "source_sap_field": "BMSCH",
       "business_explanation": "Same material/routing group mixes base quantities such as 1 and 1000, often causing wrong activity scaling.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Material_MAPL_MATNR",
+        "Base_Quantity_PLPO_BMSCH",
+        "Base_Quantity_PLKO_BMSCH",
+        "Group_PLPO_PLNNR"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": "Routing base quantity",
       "raw": {
         "material": 501009160,
@@ -428,6 +565,14 @@
       "source_sap_field": "MENGE",
       "business_explanation": "Negative component quantities can invert material requirements.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Material_MAST_MATNR",
+        "Component_STPO_IDNRK",
+        "Component_Quantity_STPO_MENGE",
+        "Component_UoM_STPO_MEINS"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": "KG",
       "raw": {
         "material": 501206880,
@@ -455,6 +600,14 @@
       "source_sap_field": "MENGE",
       "business_explanation": "Negative component quantities can invert material requirements.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Material_MAST_MATNR",
+        "Component_STPO_IDNRK",
+        "Component_Quantity_STPO_MENGE",
+        "Component_UoM_STPO_MEINS"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": "KG",
       "raw": {
         "material": 501009160,
@@ -482,6 +635,13 @@
       "source_sap_field": "AUSCH",
       "business_explanation": "Blank or zero scrap values may miss expected component loss in production.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Component_Scrap__STPO_AUSCH",
+        "Operation_Scrap_in__STPO_AVOAU",
+        "Component_STPO_IDNRK"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": "BOM component scrap",
       "raw": {
         "material": 501206880,
@@ -509,6 +669,13 @@
       "source_sap_field": "AUSCH",
       "business_explanation": "Blank or zero scrap values may miss expected component loss in production.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Component_Scrap__STPO_AUSCH",
+        "Operation_Scrap_in__STPO_AVOAU",
+        "Component_STPO_IDNRK"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": "BOM component scrap",
       "raw": {
         "material": 501206880,
@@ -536,6 +703,13 @@
       "source_sap_field": "AUSCH",
       "business_explanation": "Blank or zero scrap values may miss expected component loss in production.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Component_Scrap__STPO_AUSCH",
+        "Operation_Scrap_in__STPO_AVOAU",
+        "Component_STPO_IDNRK"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": "BOM component scrap",
       "raw": {
         "material": 501009160,
@@ -563,6 +737,13 @@
       "source_sap_field": "AUSCH",
       "business_explanation": "Blank or zero scrap values may miss expected component loss in production.",
       "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+      "source_fields": [
+        "Component_Scrap__STPO_AUSCH",
+        "Operation_Scrap_in__STPO_AVOAU",
+        "Component_STPO_IDNRK"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
       "context_text": "BOM component scrap",
       "raw": {
         "material": 501009160,
@@ -590,6 +771,11 @@
       "source_sap_field": "ANZMA",
       "business_explanation": "Missing labor count can distort capacity, labor costing, and scheduling.",
       "recommended_action": "Review operation labor setup in CA03/CA02 and maintain a positive ANZMA value where applicable.",
+      "source_fields": [
+        "Number_of_employees_PLPO_ANZMA"
+      ],
+      "confidence": "medium",
+      "automation_risk": "low",
       "context_text": "",
       "raw": {
         "material": 501009160,
@@ -617,6 +803,11 @@
       "source_sap_field": "ANZMA",
       "business_explanation": "Missing labor count can distort capacity, labor costing, and scheduling.",
       "recommended_action": "Review operation labor setup in CA03/CA02 and maintain a positive ANZMA value where applicable.",
+      "source_fields": [
+        "Number_of_employees_PLPO_ANZMA"
+      ],
+      "confidence": "medium",
+      "automation_risk": "low",
       "context_text": "",
       "raw": {
         "material": 501009160,
@@ -644,6 +835,11 @@
       "source_sap_field": "ANZMA",
       "business_explanation": "Missing labor count can distort capacity, labor costing, and scheduling.",
       "recommended_action": "Review operation labor setup in CA03/CA02 and maintain a positive ANZMA value where applicable.",
+      "source_fields": [
+        "Number_of_employees_PLPO_ANZMA"
+      ],
+      "confidence": "medium",
+      "automation_risk": "low",
       "context_text": "",
       "raw": {
         "material": 501206880,
@@ -671,6 +867,11 @@
       "source_sap_field": "AUSCH",
       "business_explanation": "Missing scrap can understate expected component loss.",
       "recommended_action": "Confirm whether zero scrap is intentional; maintain AUSCH when loss is expected.",
+      "source_fields": [
+        "Component_Scrap__STPO_AUSCH"
+      ],
+      "confidence": "medium",
+      "automation_risk": "low",
       "context_text": "",
       "raw": {
         "material": 501206880,
@@ -698,6 +899,11 @@
       "source_sap_field": "AUSCH",
       "business_explanation": "Missing scrap can understate expected component loss.",
       "recommended_action": "Confirm whether zero scrap is intentional; maintain AUSCH when loss is expected.",
+      "source_fields": [
+        "Component_Scrap__STPO_AUSCH"
+      ],
+      "confidence": "medium",
+      "automation_risk": "low",
       "context_text": "",
       "raw": {
         "material": 501206880,
@@ -725,6 +931,11 @@
       "source_sap_field": "AUSCH",
       "business_explanation": "Missing scrap can understate expected component loss.",
       "recommended_action": "Confirm whether zero scrap is intentional; maintain AUSCH when loss is expected.",
+      "source_fields": [
+        "Component_Scrap__STPO_AUSCH"
+      ],
+      "confidence": "medium",
+      "automation_risk": "low",
       "context_text": "",
       "raw": {
         "material": 501009160,
@@ -752,6 +963,11 @@
       "source_sap_field": "AUSCH",
       "business_explanation": "Missing scrap can understate expected component loss.",
       "recommended_action": "Confirm whether zero scrap is intentional; maintain AUSCH when loss is expected.",
+      "source_fields": [
+        "Component_Scrap__STPO_AUSCH"
+      ],
+      "confidence": "medium",
+      "automation_risk": "low",
       "context_text": "",
       "raw": {
         "material": 501009160,
@@ -779,6 +995,18 @@
       "source_sap_field": "ANZMA",
       "business_explanation": "Final inspection without labor or time can understate capacity, cost, and inspection effort.",
       "recommended_action": "Review final inspection operation in routing maintenance and maintain employee count or standard values.",
+      "source_fields": [
+        "Material_MAPL_MATNR",
+        "Group_PLPO_PLNNR",
+        "Activity_PLPO_VORNR",
+        "Operation_short_text_PLPO_LTXA1",
+        "Number_of_employees_PLPO_ANZMA",
+        "Standard_Value_PLPO_VGW01",
+        "Standard_Value_PLPO_VGW02",
+        "Standard_Value_PLPO_VGW03"
+      ],
+      "confidence": "medium",
+      "automation_risk": "medium",
       "context_text": "",
       "raw": {
         "material": 501009160,
@@ -806,6 +1034,18 @@
       "source_sap_field": "ANZMA",
       "business_explanation": "Final inspection without labor or time can understate capacity, cost, and inspection effort.",
       "recommended_action": "Review final inspection operation in routing maintenance and maintain employee count or standard values.",
+      "source_fields": [
+        "Material_MAPL_MATNR",
+        "Group_PLPO_PLNNR",
+        "Activity_PLPO_VORNR",
+        "Operation_short_text_PLPO_LTXA1",
+        "Number_of_employees_PLPO_ANZMA",
+        "Standard_Value_PLPO_VGW01",
+        "Standard_Value_PLPO_VGW02",
+        "Standard_Value_PLPO_VGW03"
+      ],
+      "confidence": "medium",
+      "automation_risk": "medium",
       "context_text": "",
       "raw": {
         "material": 501009160,
@@ -833,6 +1073,18 @@
       "source_sap_field": "ANZMA",
       "business_explanation": "Final inspection without labor or time can understate capacity, cost, and inspection effort.",
       "recommended_action": "Review final inspection operation in routing maintenance and maintain employee count or standard values.",
+      "source_fields": [
+        "Material_MAPL_MATNR",
+        "Group_PLPO_PLNNR",
+        "Activity_PLPO_VORNR",
+        "Operation_short_text_PLPO_LTXA1",
+        "Number_of_employees_PLPO_ANZMA",
+        "Standard_Value_PLPO_VGW01",
+        "Standard_Value_PLPO_VGW02",
+        "Standard_Value_PLPO_VGW03"
+      ],
+      "confidence": "medium",
+      "automation_risk": "medium",
       "context_text": "",
       "raw": {
         "material": 501206880,
@@ -863,6 +1115,18 @@
         "source_sap_field": "ANZMA",
         "business_explanation": "Final inspection operations need labor or standard time. Zero or blank values can understate capacity and costing.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Material_MAPL_MATNR",
+          "Group_PLPO_PLNNR",
+          "Activity_PLPO_VORNR",
+          "Operation_short_text_PLPO_LTXA1",
+          "Number_of_employees_PLPO_ANZMA",
+          "Standard_Value_PLPO_VGW01",
+          "Standard_Value_PLPO_VGW02",
+          "Standard_Value_PLPO_VGW03"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": "ENDPR\u00dcFUNG",
         "raw": {
           "material": 501009160,
@@ -890,6 +1154,18 @@
         "source_sap_field": "ANZMA",
         "business_explanation": "Final inspection operations need labor or standard time. Zero or blank values can understate capacity and costing.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Material_MAPL_MATNR",
+          "Group_PLPO_PLNNR",
+          "Activity_PLPO_VORNR",
+          "Operation_short_text_PLPO_LTXA1",
+          "Number_of_employees_PLPO_ANZMA",
+          "Standard_Value_PLPO_VGW01",
+          "Standard_Value_PLPO_VGW02",
+          "Standard_Value_PLPO_VGW03"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": "ENDPR\u00dcFUNG",
         "raw": {
           "material": 501009160,
@@ -917,6 +1193,18 @@
         "source_sap_field": "ANZMA",
         "business_explanation": "Final inspection operations need labor or standard time. Zero or blank values can understate capacity and costing.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Material_MAPL_MATNR",
+          "Group_PLPO_PLNNR",
+          "Activity_PLPO_VORNR",
+          "Operation_short_text_PLPO_LTXA1",
+          "Number_of_employees_PLPO_ANZMA",
+          "Standard_Value_PLPO_VGW01",
+          "Standard_Value_PLPO_VGW02",
+          "Standard_Value_PLPO_VGW03"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": "ENDPR\u00dcFUNG",
         "raw": {
           "material": 501206880,
@@ -946,6 +1234,15 @@
         "source_sap_field": "ANZMA",
         "business_explanation": "Same work center/object ID has different employee counts across routing versions or groups.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Object_ID_PLPO_ARBID",
+          "Number_of_employees_PLPO_ANZMA",
+          "Routing_Version_PLPO_VERSN",
+          "Group_PLPO_PLNNR",
+          "Activity_PLPO_VORNR"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": 10000186,
         "raw": {
           "material": 501009160,
@@ -973,6 +1270,15 @@
         "source_sap_field": "ANZMA",
         "business_explanation": "Same work center/object ID has different employee counts across routing versions or groups.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Object_ID_PLPO_ARBID",
+          "Number_of_employees_PLPO_ANZMA",
+          "Routing_Version_PLPO_VERSN",
+          "Group_PLPO_PLNNR",
+          "Activity_PLPO_VORNR"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": 10000186,
         "raw": {
           "material": 501009160,
@@ -1000,6 +1306,15 @@
         "source_sap_field": "ANZMA",
         "business_explanation": "Same work center/object ID has different employee counts across routing versions or groups.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Object_ID_PLPO_ARBID",
+          "Number_of_employees_PLPO_ANZMA",
+          "Routing_Version_PLPO_VERSN",
+          "Group_PLPO_PLNNR",
+          "Activity_PLPO_VORNR"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": 10005518,
         "raw": {
           "material": 501009160,
@@ -1027,6 +1342,15 @@
         "source_sap_field": "ANZMA",
         "business_explanation": "Same work center/object ID has different employee counts across routing versions or groups.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Object_ID_PLPO_ARBID",
+          "Number_of_employees_PLPO_ANZMA",
+          "Routing_Version_PLPO_VERSN",
+          "Group_PLPO_PLNNR",
+          "Activity_PLPO_VORNR"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": 10005518,
         "raw": {
           "material": 501009160,
@@ -1054,6 +1378,15 @@
         "source_sap_field": "ANZMA",
         "business_explanation": "Same work center/object ID has different employee counts across routing versions or groups.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Object_ID_PLPO_ARBID",
+          "Number_of_employees_PLPO_ANZMA",
+          "Routing_Version_PLPO_VERSN",
+          "Group_PLPO_PLNNR",
+          "Activity_PLPO_VORNR"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": 10000186,
         "raw": {
           "material": 501206880,
@@ -1083,6 +1416,14 @@
         "source_sap_field": "BMSCH",
         "business_explanation": "Same material/routing group mixes base quantities such as 1 and 1000, often causing wrong activity scaling.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Material_MAPL_MATNR",
+          "Base_Quantity_PLPO_BMSCH",
+          "Base_Quantity_PLKO_BMSCH",
+          "Group_PLPO_PLNNR"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": "Routing base quantity",
         "raw": {
           "material": 501009160,
@@ -1110,6 +1451,14 @@
         "source_sap_field": "BMSCH",
         "business_explanation": "Same material/routing group mixes base quantities such as 1 and 1000, often causing wrong activity scaling.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Material_MAPL_MATNR",
+          "Base_Quantity_PLPO_BMSCH",
+          "Base_Quantity_PLKO_BMSCH",
+          "Group_PLPO_PLNNR"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": "Routing base quantity",
         "raw": {
           "material": 501009160,
@@ -1137,6 +1486,14 @@
         "source_sap_field": "BMSCH",
         "business_explanation": "Same material/routing group mixes base quantities such as 1 and 1000, often causing wrong activity scaling.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Material_MAPL_MATNR",
+          "Base_Quantity_PLPO_BMSCH",
+          "Base_Quantity_PLKO_BMSCH",
+          "Group_PLPO_PLNNR"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": "Routing base quantity",
         "raw": {
           "material": 501009160,
@@ -1164,6 +1521,14 @@
         "source_sap_field": "BMSCH",
         "business_explanation": "Same material/routing group mixes base quantities such as 1 and 1000, often causing wrong activity scaling.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Material_MAPL_MATNR",
+          "Base_Quantity_PLPO_BMSCH",
+          "Base_Quantity_PLKO_BMSCH",
+          "Group_PLPO_PLNNR"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": "Routing base quantity",
         "raw": {
           "material": 501009160,
@@ -1191,6 +1556,14 @@
         "source_sap_field": "BMSCH",
         "business_explanation": "Same material/routing group mixes base quantities such as 1 and 1000, often causing wrong activity scaling.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Material_MAPL_MATNR",
+          "Base_Quantity_PLPO_BMSCH",
+          "Base_Quantity_PLKO_BMSCH",
+          "Group_PLPO_PLNNR"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": "Routing base quantity",
         "raw": {
           "material": 501009160,
@@ -1218,6 +1591,14 @@
         "source_sap_field": "BMSCH",
         "business_explanation": "Same material/routing group mixes base quantities such as 1 and 1000, often causing wrong activity scaling.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Material_MAPL_MATNR",
+          "Base_Quantity_PLPO_BMSCH",
+          "Base_Quantity_PLKO_BMSCH",
+          "Group_PLPO_PLNNR"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": "Routing base quantity",
         "raw": {
           "material": 501009160,
@@ -1245,6 +1626,14 @@
         "source_sap_field": "BMSCH",
         "business_explanation": "Same material/routing group mixes base quantities such as 1 and 1000, often causing wrong activity scaling.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Material_MAPL_MATNR",
+          "Base_Quantity_PLPO_BMSCH",
+          "Base_Quantity_PLKO_BMSCH",
+          "Group_PLPO_PLNNR"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": "Routing base quantity",
         "raw": {
           "material": 501009160,
@@ -1274,6 +1663,14 @@
         "source_sap_field": "MENGE",
         "business_explanation": "Negative component quantities can invert material requirements.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Material_MAST_MATNR",
+          "Component_STPO_IDNRK",
+          "Component_Quantity_STPO_MENGE",
+          "Component_UoM_STPO_MEINS"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": "KG",
         "raw": {
           "material": 501206880,
@@ -1301,6 +1698,14 @@
         "source_sap_field": "MENGE",
         "business_explanation": "Negative component quantities can invert material requirements.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Material_MAST_MATNR",
+          "Component_STPO_IDNRK",
+          "Component_Quantity_STPO_MENGE",
+          "Component_UoM_STPO_MEINS"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": "KG",
         "raw": {
           "material": 501009160,
@@ -1330,6 +1735,13 @@
         "source_sap_field": "AUSCH",
         "business_explanation": "Blank or zero scrap values may miss expected component loss in production.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Component_Scrap__STPO_AUSCH",
+          "Operation_Scrap_in__STPO_AVOAU",
+          "Component_STPO_IDNRK"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": "BOM component scrap",
         "raw": {
           "material": 501206880,
@@ -1357,6 +1769,13 @@
         "source_sap_field": "AUSCH",
         "business_explanation": "Blank or zero scrap values may miss expected component loss in production.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Component_Scrap__STPO_AUSCH",
+          "Operation_Scrap_in__STPO_AVOAU",
+          "Component_STPO_IDNRK"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": "BOM component scrap",
         "raw": {
           "material": 501206880,
@@ -1384,6 +1803,13 @@
         "source_sap_field": "AUSCH",
         "business_explanation": "Blank or zero scrap values may miss expected component loss in production.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Component_Scrap__STPO_AUSCH",
+          "Operation_Scrap_in__STPO_AVOAU",
+          "Component_STPO_IDNRK"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": "BOM component scrap",
         "raw": {
           "material": 501009160,
@@ -1411,6 +1837,13 @@
         "source_sap_field": "AUSCH",
         "business_explanation": "Blank or zero scrap values may miss expected component loss in production.",
         "recommended_action": "Review source SAP master data and correct through governed SAP maintenance.",
+        "source_fields": [
+          "Component_Scrap__STPO_AUSCH",
+          "Operation_Scrap_in__STPO_AVOAU",
+          "Component_STPO_IDNRK"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
         "context_text": "BOM component scrap",
         "raw": {
           "material": 501009160,
@@ -1440,6 +1873,11 @@
         "source_sap_field": "ANZMA",
         "business_explanation": "Missing labor count can distort capacity, labor costing, and scheduling.",
         "recommended_action": "Review operation labor setup in CA03/CA02 and maintain a positive ANZMA value where applicable.",
+        "source_fields": [
+          "Number_of_employees_PLPO_ANZMA"
+        ],
+        "confidence": "medium",
+        "automation_risk": "low",
         "context_text": "",
         "raw": {
           "material": 501009160,
@@ -1467,6 +1905,11 @@
         "source_sap_field": "ANZMA",
         "business_explanation": "Missing labor count can distort capacity, labor costing, and scheduling.",
         "recommended_action": "Review operation labor setup in CA03/CA02 and maintain a positive ANZMA value where applicable.",
+        "source_fields": [
+          "Number_of_employees_PLPO_ANZMA"
+        ],
+        "confidence": "medium",
+        "automation_risk": "low",
         "context_text": "",
         "raw": {
           "material": 501009160,
@@ -1494,6 +1937,11 @@
         "source_sap_field": "ANZMA",
         "business_explanation": "Missing labor count can distort capacity, labor costing, and scheduling.",
         "recommended_action": "Review operation labor setup in CA03/CA02 and maintain a positive ANZMA value where applicable.",
+        "source_fields": [
+          "Number_of_employees_PLPO_ANZMA"
+        ],
+        "confidence": "medium",
+        "automation_risk": "low",
         "context_text": "",
         "raw": {
           "material": 501206880,
@@ -1523,6 +1971,11 @@
         "source_sap_field": "AUSCH",
         "business_explanation": "Missing scrap can understate expected component loss.",
         "recommended_action": "Confirm whether zero scrap is intentional; maintain AUSCH when loss is expected.",
+        "source_fields": [
+          "Component_Scrap__STPO_AUSCH"
+        ],
+        "confidence": "medium",
+        "automation_risk": "low",
         "context_text": "",
         "raw": {
           "material": 501206880,
@@ -1550,6 +2003,11 @@
         "source_sap_field": "AUSCH",
         "business_explanation": "Missing scrap can understate expected component loss.",
         "recommended_action": "Confirm whether zero scrap is intentional; maintain AUSCH when loss is expected.",
+        "source_fields": [
+          "Component_Scrap__STPO_AUSCH"
+        ],
+        "confidence": "medium",
+        "automation_risk": "low",
         "context_text": "",
         "raw": {
           "material": 501206880,
@@ -1577,6 +2035,11 @@
         "source_sap_field": "AUSCH",
         "business_explanation": "Missing scrap can understate expected component loss.",
         "recommended_action": "Confirm whether zero scrap is intentional; maintain AUSCH when loss is expected.",
+        "source_fields": [
+          "Component_Scrap__STPO_AUSCH"
+        ],
+        "confidence": "medium",
+        "automation_risk": "low",
         "context_text": "",
         "raw": {
           "material": 501009160,
@@ -1604,6 +2067,11 @@
         "source_sap_field": "AUSCH",
         "business_explanation": "Missing scrap can understate expected component loss.",
         "recommended_action": "Confirm whether zero scrap is intentional; maintain AUSCH when loss is expected.",
+        "source_fields": [
+          "Component_Scrap__STPO_AUSCH"
+        ],
+        "confidence": "medium",
+        "automation_risk": "low",
         "context_text": "",
         "raw": {
           "material": 501009160,
@@ -1633,6 +2101,18 @@
         "source_sap_field": "ANZMA",
         "business_explanation": "Final inspection without labor or time can understate capacity, cost, and inspection effort.",
         "recommended_action": "Review final inspection operation in routing maintenance and maintain employee count or standard values.",
+        "source_fields": [
+          "Material_MAPL_MATNR",
+          "Group_PLPO_PLNNR",
+          "Activity_PLPO_VORNR",
+          "Operation_short_text_PLPO_LTXA1",
+          "Number_of_employees_PLPO_ANZMA",
+          "Standard_Value_PLPO_VGW01",
+          "Standard_Value_PLPO_VGW02",
+          "Standard_Value_PLPO_VGW03"
+        ],
+        "confidence": "medium",
+        "automation_risk": "medium",
         "context_text": "",
         "raw": {
           "material": 501009160,
@@ -1660,6 +2140,18 @@
         "source_sap_field": "ANZMA",
         "business_explanation": "Final inspection without labor or time can understate capacity, cost, and inspection effort.",
         "recommended_action": "Review final inspection operation in routing maintenance and maintain employee count or standard values.",
+        "source_fields": [
+          "Material_MAPL_MATNR",
+          "Group_PLPO_PLNNR",
+          "Activity_PLPO_VORNR",
+          "Operation_short_text_PLPO_LTXA1",
+          "Number_of_employees_PLPO_ANZMA",
+          "Standard_Value_PLPO_VGW01",
+          "Standard_Value_PLPO_VGW02",
+          "Standard_Value_PLPO_VGW03"
+        ],
+        "confidence": "medium",
+        "automation_risk": "medium",
         "context_text": "",
         "raw": {
           "material": 501009160,
@@ -1687,6 +2179,18 @@
         "source_sap_field": "ANZMA",
         "business_explanation": "Final inspection without labor or time can understate capacity, cost, and inspection effort.",
         "recommended_action": "Review final inspection operation in routing maintenance and maintain employee count or standard values.",
+        "source_fields": [
+          "Material_MAPL_MATNR",
+          "Group_PLPO_PLNNR",
+          "Activity_PLPO_VORNR",
+          "Operation_short_text_PLPO_LTXA1",
+          "Number_of_employees_PLPO_ANZMA",
+          "Standard_Value_PLPO_VGW01",
+          "Standard_Value_PLPO_VGW02",
+          "Standard_Value_PLPO_VGW03"
+        ],
+        "confidence": "medium",
+        "automation_risk": "medium",
         "context_text": "",
         "raw": {
           "material": 501206880,

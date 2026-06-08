@@ -21,9 +21,9 @@ def generate_rule_from_text(rule_text: str, parsed_schema: dict[str, list[dict[s
     text = rule_text.strip()
     lowered = text.lower()
     if len(text) < 12:
-        raise ValueError("Rule text is too short to map safely.")
+        raise ValueError("This rule is too vague. Mention routing, BOM, work center, employee count, time, unit, or scrap.")
     if any(word in lowered for word in MUTATION_WORDS):
-        raise ValueError("Rule text asks for mutation or data modification. Only read-only validation rules are allowed.")
+        raise ValueError("This rule is unsafe because it appears to modify data.")
 
     routing_cols = {row["column_name"] for row in parsed_schema.get("routing", [])}
     bom_cols = {row["column_name"] for row in parsed_schema.get("bom", [])}
@@ -39,6 +39,9 @@ def generate_rule_from_text(rule_text: str, parsed_schema: dict[str, list[dict[s
     unit = _has_any(lowered, ["unit", "uom", "meins"])
     zero_or_missing = _has_any(lowered, ["zero", "0", "missing", "blank", "empty", "null"])
     negative = _has_any(lowered, ["negative", "below zero", "< 0"])
+
+    if "setup time" in lowered and not final_inspection:
+        raise ValueError("I could not find a matching SAP field for setup time. Mention final inspection time or a known standard value field.")
 
     if final_inspection and (employee or time):
         required = [
@@ -168,7 +171,7 @@ def generate_rule_from_text(rule_text: str, parsed_schema: dict[str, list[dict[s
             "Maintain a valid component unit of measure.",
         )
 
-    raise ValueError("Rule text could not be mapped to known SAP validation fields.")
+    raise ValueError("This rule is too vague. Mention routing, BOM, work center, employee count, time, unit, or scrap.")
 
 
 def _require(required: list[str], available: set[str]) -> None:

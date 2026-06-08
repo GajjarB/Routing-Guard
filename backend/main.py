@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import logging
+import csv
+import io
 import json
 import re
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import RLock
 from typing import Any
 
 import duckdb
@@ -12,6 +16,7 @@ import pandas as pd
 import sqlglot
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlglot import exp
 
@@ -40,6 +45,7 @@ BLOCKED_SQL = {"Insert", "Update", "Delete", "Drop", "Alter", "Create", "Truncat
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("wieland-agent")
+DB_LOCK = RLock()
 
 app = FastAPI(title="Wieland Data Validation Agent", version="0.1.0")
 app.add_middleware(
@@ -67,6 +73,9 @@ class Rule(BaseModel):
     business_impact: str = ""
     expected_logic: str = ""
     recommended_action: str = ""
+    confidence: str = "high"
+    automation_risk: str = "low"
+    example_issue: str = ""
 
 
 class NaturalLanguageRuleRequest(BaseModel):
@@ -242,8 +251,14 @@ RULES = [
 ]
 
 
-def con() -> duckdb.DuckDBPyConnection:
-    return duckdb.connect(str(DB_PATH))
+@contextmanager
+def con():
+    with DB_LOCK:
+        db = duckdb.connect(str(DB_PATH))
+        try:
+            yield db
+        finally:
+            db.close()
 
 
 def normalize_col(col: str) -> str:
@@ -305,7 +320,47 @@ def generated_rule_to_rule(raw: dict[str, Any]) -> Rule:
         business_impact=raw.get("business_impact", ""),
         expected_logic=raw.get("expected_logic", ""),
         recommended_action=raw.get("recommended_action", ""),
+        confidence=raw.get("confidence", "medium"),
+        automation_risk=raw.get("automation_risk", "low"),
+        example_issue=raw.get("example_issue", ""),
     )
+
+
+def rule_example_issue(rule: Rule) -> str:
+    examples = {
+        "ENDPRUEFUNG_ZERO_WORKLOAD": "Operation text ENDPRUEFUNG with ANZMA=0 and all standard values at 0.",
+        "EMPLOYEE_COUNT_INCONSISTENCY": "Same work center ARBID appears with ANZMA=1.00 in one routing and 0.05 in another.",
+        "BASE_QUANTITY_INCONSISTENCY": "Same material/routing group mixes base quantities 1 and 1000.",
+        "BOM_NEGATIVE_COMPONENT_QTY": "BOM component has STPO_MENGE=-1147.56 KG.",
+        "BOM_MISSING_SCRAP": "BOM component has AUSCH=0 and AVOAU=0 where scrap should be reviewed.",
+    }
+    if rule.id in examples:
+        return examples[rule.id]
+    if rule.id.startswith("AGENT_ROUTING_EMPLOYEE"):
+        return "Routing operation has ANZMA blank, 0, or negative."
+    if rule.id.startswith("AGENT_ROUTING_WORK_CENTER"):
+        return "Routing operation has no PLPO_ARBID work center/object ID."
+    if rule.id.startswith("AGENT_ROUTING_BASE_QTY"):
+        return "Routing operation has PLPO_BMSCH blank, 0, or negative."
+    if rule.id.startswith("AGENT_BOM_COMPONENT_QTY"):
+        return "BOM component has STPO_MENGE blank or 0."
+    if rule.id.startswith("AGENT_BOM_COMPONENT_UOM"):
+        return "BOM component has missing STPO_MEINS unit."
+    if rule.id.startswith("AGENT_BOM_COMPONENT_SCRAP"):
+        return "BOM component has STPO_AUSCH blank or 0."
+    if rule.id.startswith("NL_"):
+        return "Preview rows show actual matches from the business-authored rule."
+    return "A source row violates the rule condition."
+
+
+def rule_payload(rule: Rule) -> dict[str, Any]:
+    payload = rule.model_dump()
+    payload["source_fields"] = rule.source_fields or rule.columns
+    payload["sap_fields"] = rule.source_fields or rule.columns
+    payload["what_it_checks"] = rule.explanation
+    payload["why_it_matters"] = rule.business_impact or rule.explanation
+    payload["example_issue"] = rule.example_issue or rule_example_issue(rule)
+    return payload
 
 
 def nl_rule_to_rule(row: dict[str, Any]) -> Rule:
@@ -326,6 +381,9 @@ def nl_rule_to_rule(row: dict[str, Any]) -> Rule:
         business_impact=row.get("business_impact") or row["explanation"],
         expected_logic=row.get("expected_logic") or "",
         recommended_action=row.get("recommended_action") or "Review source SAP master data through governed SAP maintenance.",
+        confidence=row.get("confidence") or "medium",
+        automation_risk=row.get("automation_risk") or "medium",
+        example_issue=row.get("example_issue") or "",
     )
 
 
@@ -335,7 +393,8 @@ def load_nl_rules() -> list[Rule]:
         cursor = db.execute(
             """
             SELECT rule_id, rule_name, severity, status, table_name, explanation, sql, source_fields,
-                   version, business_impact, expected_logic, recommended_action
+                   version, business_impact, expected_logic, recommended_action,
+                   confidence, automation_risk, example_issue
             FROM governance
             WHERE created_by = 'nl_rule_agent'
             """
@@ -368,7 +427,10 @@ def governance_columns() -> str:
         severity VARCHAR,
         business_impact VARCHAR,
         expected_logic VARCHAR,
-        recommended_action VARCHAR
+        recommended_action VARCHAR,
+        confidence VARCHAR,
+        automation_risk VARCHAR,
+        example_issue VARCHAR
     """
 
 
@@ -382,6 +444,9 @@ def ensure_governance_table() -> None:
             "business_impact": "VARCHAR",
             "expected_logic": "VARCHAR",
             "recommended_action": "VARCHAR",
+            "confidence": "VARCHAR",
+            "automation_risk": "VARCHAR",
+            "example_issue": "VARCHAR",
         }
         for name, dtype in migrations.items():
             if name not in existing:
@@ -404,9 +469,10 @@ def sync_governance(rules: list[Rule] | None = None) -> None:
                 INSERT INTO governance (
                     rule_id, rule_name, created_by, created_at, version, sql, explanation,
                     source_fields, status, generated, last_run_at, last_issue_count,
-                    table_name, severity, business_impact, expected_logic, recommended_action
+                    table_name, severity, business_impact, expected_logic, recommended_action,
+                    confidence, automation_risk, example_issue
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     rule.id,
@@ -426,6 +492,9 @@ def sync_governance(rules: list[Rule] | None = None) -> None:
                     rule.business_impact or rule.explanation,
                     rule.expected_logic,
                     rule.recommended_action,
+                    rule.confidence,
+                    rule.automation_risk,
+                    rule.example_issue or rule_example_issue(rule),
                 ],
             )
 
@@ -439,9 +508,10 @@ def save_rule_to_governance(rule: Rule) -> None:
             INSERT INTO governance (
                 rule_id, rule_name, created_by, created_at, version, sql, explanation,
                 source_fields, status, generated, last_run_at, last_issue_count,
-                table_name, severity, business_impact, expected_logic, recommended_action
+                table_name, severity, business_impact, expected_logic, recommended_action,
+                confidence, automation_risk, example_issue
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 rule.id,
@@ -461,6 +531,9 @@ def save_rule_to_governance(rule: Rule) -> None:
                 rule.business_impact or rule.explanation,
                 rule.expected_logic,
                 rule.recommended_action,
+                rule.confidence,
+                rule.automation_risk,
+                rule.example_issue or rule_example_issue(rule),
             ],
         )
 
@@ -569,6 +642,9 @@ def run_rule(rule: Rule) -> dict[str, Any]:
                 "source_sap_field": sap_field,
                 "business_explanation": rule.business_impact or rule.explanation,
                 "recommended_action": rule.recommended_action or "Review source SAP master data and correct through governed SAP maintenance.",
+                "source_fields": rule.source_fields or rule.columns,
+                "confidence": rule.confidence,
+                "automation_risk": rule.automation_risk,
                 "context_text": row.get("context_text", ""),
                 "raw": row,
             }
@@ -605,6 +681,11 @@ def build_report(results: list[dict[str, Any]]) -> dict[str, Any]:
     return report
 
 
+def active_base_rules() -> list[Rule]:
+    generated = [generated_rule_to_rule(rule) for rule in generate_rules(parsed_schema())]
+    return RULES + generated
+
+
 @app.on_event("startup")
 def startup() -> None:
     auto_load_data()
@@ -638,7 +719,38 @@ def schema() -> dict[str, Any]:
 
 @app.get("/rules")
 def rules() -> list[dict[str, Any]]:
-    return [r.model_dump() for r in get_all_rules()]
+    return [rule_payload(r) for r in get_all_rules()]
+
+
+@app.post("/demo-reset")
+def demo_reset() -> dict[str, Any]:
+    routing_path = DATA_DIR / "Michael_Ruhland_CA03.xlsx"
+    bom_path = DATA_DIR / "Michael_Ruhland_CS03.xlsx"
+    if not routing_path.exists() or not bom_path.exists():
+        raise HTTPException(status_code=500, detail="Sample Excel files are missing from data/.")
+
+    loaded = [load_excel(routing_path, "routing"), load_excel(bom_path, "bom")]
+    ensure_governance_table()
+    with con() as db:
+        db.execute("DELETE FROM governance")
+    if REPORT_PATH.exists():
+        REPORT_PATH.unlink()
+    global last_report
+    last_report = {
+        "generated_at": None,
+        "summary": {"total": 0, "critical": 0, "warning": 0},
+        "issues": [],
+        "groups": {},
+    }
+    base_rules = active_base_rules()
+    sync_governance(base_rules)
+    return {
+        "status": "clean_demo_state",
+        "loaded": loaded,
+        "natural_language_rules": 0,
+        "active_rules": len(base_rules),
+        "report_cleared": True,
+    }
 
 
 @app.post("/generate-rule-from-text")
@@ -664,6 +776,9 @@ def generate_rule_from_text_endpoint(request: NaturalLanguageRuleRequest) -> dic
         business_impact=raw["business_impact"],
         expected_logic=raw["expected_logic"],
         recommended_action=raw["recommended_action"],
+        confidence="medium",
+        automation_risk="medium",
+        example_issue=raw.get("example_issue", ""),
     )
 
     validate_sql(rule.sql, rule.table, rule.columns)
@@ -687,6 +802,9 @@ def generate_rule_from_text_endpoint(request: NaturalLanguageRuleRequest) -> dic
         "severity": rule.severity,
         "source_fields": rule.source_fields,
         "business_impact": rule.business_impact,
+        "confidence": rule.confidence,
+        "automation_risk": rule.automation_risk,
+        "example_issue": rule.example_issue or rule_example_issue(rule),
         "quality_warnings": quality["warnings"],
         "preview_rows": preview_rows,
         "saved": True,
@@ -733,6 +851,9 @@ def governance() -> dict[str, Any]:
             rows.append(row)
     for row in rows:
         row["source_fields"] = json.loads(row["source_fields"] or "[]")
+        row["confidence"] = row.get("confidence") or ("medium" if row.get("created_by") == "nl_rule_agent" else "high")
+        row["automation_risk"] = row.get("automation_risk") or ("medium" if row.get("created_by") == "nl_rule_agent" else "low")
+        row["example_issue"] = row.get("example_issue") or "A source row violates the rule condition."
         row["quality_warnings"] = [w for w in quality["warnings"] if row["rule_id"] in w.get("rule_ids", [])]
     return {"rules": rows, "quality": quality}
 
@@ -755,3 +876,41 @@ def report() -> dict[str, Any]:
     if REPORT_PATH.exists():
         return json.loads(REPORT_PATH.read_text(encoding="utf-8"))
     return last_report
+
+
+@app.get("/report/export")
+def export_report() -> StreamingResponse:
+    report_data = report()
+    output = io.StringIO()
+    fields = [
+        "rule_name",
+        "severity",
+        "material",
+        "routing_group",
+        "operation",
+        "bom_component",
+        "wrong_value",
+        "expected_logic",
+        "source_fields",
+        "recommended_action",
+    ]
+    writer = csv.DictWriter(output, fieldnames=fields)
+    writer.writeheader()
+    for issue in report_data.get("issues", []):
+        writer.writerow(
+            {
+                "rule_name": issue.get("rule_name", ""),
+                "severity": issue.get("severity", ""),
+                "material": issue.get("material_number") or issue.get("material", ""),
+                "routing_group": issue.get("routing_group") or issue.get("routing_or_bom", ""),
+                "operation": issue.get("operation_number", ""),
+                "bom_component": issue.get("bom_component", ""),
+                "wrong_value": issue.get("wrong_value", ""),
+                "expected_logic": issue.get("expected_logic", ""),
+                "source_fields": " / ".join(issue.get("source_fields", [])),
+                "recommended_action": issue.get("recommended_action", ""),
+            }
+        )
+    output.seek(0)
+    headers = {"Content-Disposition": 'attachment; filename="wieland_validation_report.csv"'}
+    return StreamingResponse(iter([output.getvalue()]), media_type="text/csv", headers=headers)
