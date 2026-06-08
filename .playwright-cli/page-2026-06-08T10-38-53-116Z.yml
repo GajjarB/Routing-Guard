@@ -1,0 +1,43 @@
+- main [ref=e3]:
+  - generic [ref=e4]:
+    - generic [ref=e5]:
+      - heading "Wieland Data Validation Agent" [level=1] [ref=e6]
+      - paragraph [ref=e7]: Read-only SAP routing/BOM checks from Excel exports, DuckDB, and safe SQL.
+    - generic [ref=e8]:
+      - generic "Upload CA03/CS03 Excel" [ref=e9] [cursor=pointer]:
+        - img [ref=e10]
+      - button "Refresh" [ref=e14] [cursor=pointer]:
+        - img [ref=e15]
+      - button "Run all" [ref=e20] [cursor=pointer]:
+        - img [ref=e21]
+        - text: Run all
+  - navigation [ref=e23]:
+    - button "Dashboard" [ref=e24] [cursor=pointer]:
+      - img [ref=e25]
+      - text: Dashboard
+    - button "Schema" [ref=e29] [cursor=pointer]:
+      - img [ref=e30]
+      - text: Schema
+    - button "Rules" [ref=e33] [cursor=pointer]:
+      - img [ref=e34]
+      - text: Rules
+    - button "Results" [ref=e37] [cursor=pointer]:
+      - img [ref=e38]
+      - text: Results
+  - generic [ref=e40]:
+    - generic [ref=e41]:
+      - generic [ref=e42]:
+        - generic [ref=e43]: Total issues
+        - strong [ref=e44]: "0"
+      - generic [ref=e45]:
+        - generic [ref=e46]: Critical
+        - strong [ref=e47]: "0"
+      - generic [ref=e48]:
+        - generic [ref=e49]: Warnings
+        - strong [ref=e50]: "0"
+      - generic [ref=e51]:
+        - generic [ref=e52]: Active rules
+        - strong [ref=e53]: "0"
+    - generic [ref=e54]:
+      - heading "Last run" [level=2] [ref=e55]
+      - paragraph [ref=e56]: No validation run yet.

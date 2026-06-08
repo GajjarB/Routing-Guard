@@ -1,0 +1,55 @@
+- main [ref=e3]:
+  - generic [ref=e4]:
+    - generic [ref=e5]:
+      - heading "Wieland Data Validation Agent" [level=1] [ref=e6]
+      - paragraph [ref=e7]: Read-only SAP routing/BOM checks from Excel exports, DuckDB, and safe SQL.
+    - generic [ref=e8]:
+      - generic "Upload CA03/CS03 Excel" [ref=e9] [cursor=pointer]:
+        - img [ref=e10]
+      - button "Refresh" [ref=e14] [cursor=pointer]:
+        - img [ref=e15]
+      - button "Run all" [ref=e20] [cursor=pointer]:
+        - img [ref=e21]
+        - text: Run all
+      - button "Schedule sim" [ref=e23] [cursor=pointer]:
+        - img [ref=e24]
+        - text: Schedule sim
+  - navigation [ref=e27]:
+    - button "Dashboard" [ref=e28] [cursor=pointer]:
+      - img [ref=e29]
+      - text: Dashboard
+    - button "Schema" [ref=e33] [cursor=pointer]:
+      - img [ref=e34]
+      - text: Schema
+    - button "Rules" [ref=e37] [cursor=pointer]:
+      - img [ref=e38]
+      - text: Rules
+    - button "Governance" [ref=e41] [cursor=pointer]:
+      - img [ref=e42]
+      - text: Governance
+    - button "Results" [ref=e46] [cursor=pointer]:
+      - img [ref=e47]
+      - text: Results
+  - generic [ref=e49]:
+    - generic [ref=e50]:
+      - generic [ref=e51]:
+        - generic [ref=e52]: Total rules
+        - strong [ref=e53]: "0"
+      - generic [ref=e54]:
+        - generic [ref=e55]: Generated rules
+        - strong [ref=e56]: "0"
+      - generic [ref=e57]:
+        - generic [ref=e58]: Active rules
+        - strong [ref=e59]: "0"
+      - generic [ref=e60]:
+        - generic [ref=e61]: Total issues
+        - strong [ref=e62]: "0"
+      - generic [ref=e63]:
+        - generic [ref=e64]: Critical
+        - strong [ref=e65]: "0"
+      - generic [ref=e66]:
+        - generic [ref=e67]: Warnings
+        - strong [ref=e68]: "0"
+    - generic [ref=e69]:
+      - heading "Last run" [level=2] [ref=e70]
+      - paragraph [ref=e71]: No validation run yet.
