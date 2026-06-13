@@ -1,15 +1,30 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { AlertTriangle, Database, Download, FileUp, History, ListChecks, Play, PlusCircle, RefreshCw, RotateCcw, Search, Timer } from "lucide-react";
+import { AlertTriangle, Database, Download, FileUp, History, ListChecks, MessageSquare, Play, PlusCircle, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Timer, UserCheck } from "lucide-react";
 import "./styles.css";
 
 const API = "http://127.0.0.1:8000";
 const SAP_TABLES = ["MAPL", "PLKO", "PLPO", "CRHD", "MAST", "STKO", "STAS", "STPO"];
 
 async function api(path, options) {
-  const res = await fetch(`${API}${path}`, options);
-  if (!res.ok) throw new Error(await res.text());
-  return res.json();
+  let res;
+  try {
+    res = await fetch(`${API}${path}`, options);
+  } catch {
+    throw new Error("Backend is not reachable. Start the app with `npm run dev`, then refresh this page.");
+  }
+  const text = await res.text();
+  let payload = null;
+  try {
+    payload = text ? JSON.parse(text) : null;
+  } catch {
+    payload = text;
+  }
+  if (!res.ok) {
+    const detail = payload?.detail || payload?.message || payload;
+    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+  }
+  return payload;
 }
 
 function Stat({ label, value, tone }) {
@@ -57,6 +72,7 @@ function App() {
     setError("");
     try {
       setReport(await api("/run-all", { method: "POST" }));
+      await load();
       setTab("results");
     } catch (e) {
       setError(e.message);
@@ -122,7 +138,7 @@ function App() {
       <header className="topbar">
         <div>
           <h1>Wieland Data Validation Agent</h1>
-          <p>Read-only SAP routing/BOM checks from Excel exports, DuckDB, and safe SQL.</p>
+          <p>Self-service, read-only SAP routing/BOM validation from Databricks-style Excel exports.</p>
         </div>
         <div className="actions">
           <label className="iconButton" title="Upload CA03/CS03 Excel">
@@ -151,6 +167,7 @@ function App() {
         <button className={tab === "schema" ? "active" : ""} onClick={() => setTab("schema")}><Search size={16} /> Schema</button>
         <button className={tab === "rules" ? "active" : ""} onClick={() => setTab("rules")}><ListChecks size={16} /> Rules</button>
         <button className={tab === "create" ? "active" : ""} onClick={() => setTab("create")}><PlusCircle size={16} /> Create Rule</button>
+        <button className={tab === "ask" ? "active" : ""} onClick={() => setTab("ask")}><MessageSquare size={16} /> Ask Anything</button>
         <button className={tab === "governance" ? "active" : ""} onClick={() => setTab("governance")}><History size={16} /> Governance</button>
         <button className={tab === "results" ? "active" : ""} onClick={() => setTab("results")}><AlertTriangle size={16} /> Results</button>
       </nav>
@@ -159,6 +176,7 @@ function App() {
       {tab === "schema" && <SchemaExplorer schema={schema} />}
       {tab === "rules" && <Rules rules={rules} />}
       {tab === "create" && <CreateRule onCreated={load} />}
+      {tab === "ask" && <AskAnything />}
       {tab === "governance" && <Governance governance={governance} />}
       {tab === "results" && <Results issues={issues} />}
     </main>
@@ -191,6 +209,39 @@ function Dashboard({ summary, report, rules, governance }) {
       <div className="panel">
         <h2>Latest rule created</h2>
         <p>{latestRule ? `${latestRule.rule_name} (${latestRule.created_by}, ${latestRule.created_at})` : "No rule history yet."}</p>
+      </div>
+      <div className="panel">
+        <h2>Challenge fit</h2>
+        <div className="impactGrid">
+          <div className="impactItem">
+            <UserCheck size={18} />
+            <div>
+              <strong>Business-owned validations</strong>
+              <span>Plain-English ideas become governed SQL checks without Python or manual IT tickets.</span>
+            </div>
+          </div>
+          <div className="impactItem">
+            <ShieldCheck size={18} />
+            <div>
+              <strong>Read-only safety</strong>
+              <span>SQLGlot blocks mutation SQL; execution only reports suspected SAP master-data issues.</span>
+            </div>
+          </div>
+          <div className="impactItem">
+            <Timer size={18} />
+            <div>
+              <strong>Recurring reliability</strong>
+              <span>Scheduled-run simulation shows how routine validations can run every Monday morning.</span>
+            </div>
+          </div>
+          <div className="impactItem">
+            <History size={18} />
+            <div>
+              <strong>Traceable governance</strong>
+              <span>Every rule keeps source fields, confidence, risk, run history, and business action.</span>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
   );
@@ -290,6 +341,217 @@ function CreateRule({ onCreated }) {
                   ))}
                   {!previewRows.length && (
                     <tr><td className="empty" colSpan={Math.max(previewColumns.length, 1)}>No preview rows returned.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function OllamaControl() {
+  const [info, setInfo] = useState(null);
+  const [modelsPath, setModelsPath] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+
+  const refresh = async () => {
+    try {
+      setInfo(await api("/ollama/models"));
+    } catch (e) {
+      setErr(e.message);
+    }
+  };
+
+  useEffect(() => {
+    refresh();
+  }, []);
+
+  const startOllama = async () => {
+    setBusy(true);
+    setErr("");
+    setMsg("");
+    try {
+      const result = await api("/ollama/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ models_path: modelsPath.trim() || null }),
+      });
+      setMsg(result.already_running ? "Ollama already running." : result.ready ? "Ollama started and ready." : "Ollama starting…");
+      await refresh();
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const selectModel = async (model) => {
+    setErr("");
+    setMsg("");
+    try {
+      const result = await api("/ollama/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model }),
+      });
+      setMsg(`Active model: ${result.active_model}${result.warning ? " — " + result.warning : ""}`);
+      await refresh();
+    } catch (e) {
+      setErr(e.message);
+    }
+  };
+
+  const installed = info?.installed_models || [];
+
+  return (
+    <div className="panel">
+      <div className="ruleHeader">
+        <h2>Ollama (local LLM)</h2>
+        <span className={`badge ${info?.available ? "" : "warning"}`}>
+          {info?.available ? "running" : "offline"}
+        </span>
+        <button type="button" onClick={refresh}><RefreshCw size={16} /> Refresh</button>
+      </div>
+
+      <label className="fieldLabel" htmlFor="modelSelect">Model (already installed on this machine)</label>
+      {installed.length ? (
+        <select
+          id="modelSelect"
+          value={info?.active_model || ""}
+          onChange={(e) => selectModel(e.target.value)}
+        >
+          {installed.map((m) => <option key={m} value={m}>{m}</option>)}
+          {info?.active_model && !installed.includes(info.active_model) && (
+            <option value={info.active_model}>{info.active_model} (active, not installed)</option>
+          )}
+        </select>
+      ) : (
+        <p className="empty">No installed models detected. Active: <strong>{info?.active_model || "?"}</strong>. Start Ollama or run <code>ollama pull qwen2.5-coder:7b</code>.</p>
+      )}
+
+      <label className="fieldLabel" htmlFor="modelsPath">Models folder (optional — point to any drive that holds your models)</label>
+      <input
+        id="modelsPath"
+        type="text"
+        value={modelsPath}
+        onChange={(e) => setModelsPath(e.target.value)}
+        placeholder="e.g. D:\\ollama\\models"
+      />
+      <div className="formActions">
+        <button className="primary" onClick={startOllama} disabled={busy}>
+          <Play size={16} /> {busy ? "Starting" : "Start Ollama"}
+        </button>
+        {info?.executable && <span className="saveStatus">found: {info.executable}</span>}
+      </div>
+      {msg && <p className="saveStatus">{msg}</p>}
+      {err && <div className="error">{err}</div>}
+    </div>
+  );
+}
+
+function AskAnything() {
+  const [question, setQuestion] = useState("How many BOM components have a negative quantity?");
+  const [result, setResult] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [localError, setLocalError] = useState("");
+  const [showSql, setShowSql] = useState(false);
+  const [llm, setLlm] = useState(null);
+
+  useEffect(() => {
+    api("/llm-status").then(setLlm).catch(() => setLlm({ available: false }));
+  }, []);
+
+  const ask = async () => {
+    setBusy(true);
+    setLocalError("");
+    setResult(null);
+    try {
+      const payload = await api("/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question }),
+      });
+      setResult(payload);
+    } catch (e) {
+      setLocalError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const examples = [
+    "How many routing operations have zero employees?",
+    "List materials whose BOM components have negative quantity",
+    "Which work centers appear with different employee counts?",
+    "Count BOM components missing a unit of measure",
+  ];
+
+  const columns = result?.columns || [];
+  const rows = result?.rows || [];
+
+  return (
+    <section className="createGrid">
+      <OllamaControl />
+      <div className="panel">
+        <div className="ruleHeader">
+          <h2>Ask Anything</h2>
+          {llm && (
+            <span className={`badge ${llm.available ? "" : "warning"}`}>
+              {llm.available ? `LLM ready: ${llm.model}` : "Ollama offline"}
+            </span>
+          )}
+        </div>
+        <p>Ask a question in plain English. The local LLM writes a read-only query, it is safety-checked, run on the data, and answered with results. No data leaves your machine.</p>
+        <label className="fieldLabel" htmlFor="question">Your question</label>
+        <textarea id="question" value={question} onChange={(e) => setQuestion(e.target.value)} rows={4} />
+        <div className="formActions">
+          <button className="primary" onClick={ask} disabled={busy || !question.trim()}>
+            <Send size={18} /> {busy ? "Thinking" : "Ask"}
+          </button>
+        </div>
+        <div className="sourcePills">
+          {examples.map((text) => (
+            <button className="badge" key={text} onClick={() => setQuestion(text)} type="button">{text}</button>
+          ))}
+        </div>
+        {!llm?.available && (
+          <p className="empty">Ask Anything needs a local Ollama model. Install from ollama.com, run <code>ollama pull qwen2.5-coder:7b</code> and <code>ollama serve</code>.</p>
+        )}
+        {localError && <div className="error">{localError}</div>}
+      </div>
+
+      {result && (
+        <>
+          <div className="panel">
+            <h2>Answer</h2>
+            <p>{result.answer}</p>
+            <div className="formActions">
+              <button type="button" onClick={() => setShowSql((v) => !v)}>
+                {showSql ? "Hide" : "Show"} SQL ({result.row_count} rows)
+              </button>
+            </div>
+            {showSql && <pre>{result.sql}</pre>}
+          </div>
+          <div className="panel">
+            <h2>Results</h2>
+            <div className="tableWrap">
+              <table>
+                <thead>
+                  <tr>{columns.map((c) => <th key={c}>{c}</th>)}</tr>
+                </thead>
+                <tbody>
+                  {rows.map((row, index) => (
+                    <tr key={index}>
+                      {columns.map((c) => <td key={c}>{String(row[c] ?? "")}</td>)}
+                    </tr>
+                  ))}
+                  {!rows.length && (
+                    <tr><td className="empty" colSpan={Math.max(columns.length, 1)}>No rows matched.</td></tr>
                   )}
                 </tbody>
               </table>

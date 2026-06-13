@@ -8,14 +8,92 @@ Business users need SAP routing/BOM quality checks without writing Python, SQL, 
 
 The system never writes to SAP. It only reads local Excel extracts and reports suspected problems.
 
+## Challenge Alignment
+
+This MVP is built around the challenge goal: help domain experts use centralized business data without becoming Python, SQL, or SAP table specialists.
+
+- Empower business users: the Create Rule page accepts a plain-English validation idea and converts it into a governed SQL rule when the needed SAP fields are known.
+- Reduce IT dependency: common routing/BOM checks can be created, run, explained, and exported by the business team without changing backend code.
+- Improve data quality: recurring validation is simulated with `POST /simulate-scheduled-run`, and `/run-all` produces repeatable reports for planning, costing, and master-data cleanup.
+- Demonstrate agentic AI: the system chains schema parsing, rule generation, SQL safety, execution, governance, and report agents instead of exposing raw technical steps.
+- Stay implementation-ready: Excel files represent Databricks-exported CA03/CS03 data today. A production version can replace the Excel loader with Databricks SQL or REST API reads while keeping the same read-only validation, governance, and reporting layers.
+
+The SAP source-of-record remains protected: the app has no SAP write path and no mutation SQL path.
+
 ## Stack
 
 - Backend: FastAPI
-- Analytical DB: DuckDB
+- Data source: swappable `DataSource` layer — local **mock Databricks** (DuckDB, default) or real **Databricks SQL Warehouse REST API** (one env swap)
 - SQL safety: SQLGlot
 - Frontend: React + Vite
-- Data: Excel files in `data/`
-- Rule generation: deterministic local Python, no paid API
+- Rule authoring: **local Ollama LLM** (free, offline, no data leaves the machine) → structured spec → deterministic compiler; keyword fallback when Ollama is absent
+- Cost: **zero** — every dependency is free/open-source, no paid API key anywhere
+
+## Architecture: swappable data source
+
+The app never talks to a database directly. It talks to a `DataSource`
+(`backend/datasource.py`) that speaks the **Databricks SQL Statement Execution
+REST contract**:
+
+- `DuckDBDataSource` (default, `DATA_SOURCE=mock`): local mock Databricks. Returns
+  the exact `manifest.schema` + `result.data_array` envelope a real warehouse
+  returns. Runs fully offline.
+- `DatabricksRestDataSource` (`DATA_SOURCE=databricks`): real Databricks REST API
+  over httpx. Same request/response shape.
+
+Going live = set `DATA_SOURCE=databricks` + host/warehouse/token env vars. No
+code above the data layer changes.
+
+## AI rule authoring (local Ollama, free)
+
+Plain-English idea → **Ollama** proposes a *structured JSON spec* (never raw SQL)
+→ deterministic compiler validates every field against the **live catalog** and
+emits safe templated SQL → SQLGlot gate → live preview.
+
+A hallucinated column is rejected before any SQL exists. If Ollama is not
+installed/running, a keyword extractor produces the spec instead, so the app is
+always executable.
+
+### Ask Anything (read-only Q&A)
+
+The **Ask Anything** tab lets a user type any question about routing/BOM data
+("how many BOM components have negative quantity?"). The local LLM writes a
+read-only `SELECT`, the strong query gate validates it (SELECT-only, known
+tables/columns only, forced `LIMIT`), the DataSource runs it, and the model
+phrases a one-line answer over the returned rows. The generated SQL is shown for
+traceability. No mutation path exists; needs Ollama running.
+
+Install the free model once:
+
+```powershell
+# https://ollama.com  (free, local)
+ollama pull qwen2.5-coder:7b
+ollama serve
+```
+
+### Start Ollama and pick a model from the UI
+
+The **Ask Anything** tab has an Ollama control panel:
+
+- **Start Ollama** — launches `ollama serve` for you (must be installed / on PATH).
+- **Model dropdown** — lists every model already installed on your machine; pick
+  any one as the active model (no restart). Default active model is
+  `qwen2.5-coder:7b`.
+- **Models folder** — if your models live on another drive, type that path (e.g.
+  `D:\ollama\models`) before clicking Start; it is passed to Ollama as
+  `OLLAMA_MODELS` so it loads models from there.
+
+Endpoints behind the panel: `GET /ollama/models`, `POST /ollama/model`,
+`POST /ollama/start`.
+
+Env (all optional, sane defaults):
+
+```text
+OLLAMA_HOST=http://localhost:11434
+OLLAMA_MODEL=qwen2.5-coder:7b
+OLLAMA_DISABLED=1          # force keyword fallback (e.g. for tests)
+DATA_SOURCE=mock           # or: databricks
+```
 
 ## Run Locally
 
@@ -107,6 +185,12 @@ Report Agent writes `example_report.json` and returns issues with:
 - business explanation
 - recommended action
 
+Production integration path:
+
+- Databricks SQL can provide the governed warehouse/query layer for centralized SAP extracts.
+- Databricks REST APIs can automate job/query access around the same validation workflow.
+- SAP table/field traceability remains visible in every schema, rule, governance, and report view.
+
 ## Validation Rules
 
 Built-in:
@@ -162,9 +246,12 @@ Rules also expose:
 
 - `POST /upload`
 - `GET /schema`
+- `GET /catalog` (INFORMATION_SCHEMA-style, from active data source)
+- `GET /llm-status` (is local Ollama reachable)
 - `GET /rules`
 - `POST /demo-reset`
-- `POST /generate-rule-from-text`
+- `POST /generate-rule-from-text` (Ollama → spec → compiler; response includes `source`: `ollama` or `keyword`)
+- `POST /ask` (Ask Anything: read-only NL Q&A — Ollama writes a SELECT, gated + run, answered with rows)
 - `POST /run-rule/{rule_id}`
 - `POST /run-all`
 - `GET /report`

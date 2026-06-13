@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-06-08T14:22:17.944636+00:00",
+  "generated_at": "2026-06-13T19:28:06.627667+00:00",
   "summary": {
     "total": 31,
     "critical": 8,
@@ -979,7 +979,7 @@
       }
     },
     {
-      "rule_id": "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_E4CBDCFB",
+      "rule_id": "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_422B8186",
       "rule_name": "NL final inspection workload check",
       "severity": "critical",
       "material": 501009160,
@@ -1014,11 +1014,11 @@
         "operation_number": 60,
         "bom_component": "",
         "wrong_value": "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0",
-        "source_field": "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01 / Standard_Value_PLPO_VGW02 / Standard_Value_PLPO_VGW03"
+        "source_field": "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01-03"
       }
     },
     {
-      "rule_id": "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_E4CBDCFB",
+      "rule_id": "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_422B8186",
       "rule_name": "NL final inspection workload check",
       "severity": "critical",
       "material": 501009160,
@@ -1053,11 +1053,11 @@
         "operation_number": 60,
         "bom_component": "",
         "wrong_value": "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0",
-        "source_field": "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01 / Standard_Value_PLPO_VGW02 / Standard_Value_PLPO_VGW03"
+        "source_field": "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01-03"
       }
     },
     {
-      "rule_id": "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_E4CBDCFB",
+      "rule_id": "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_422B8186",
       "rule_name": "NL final inspection workload check",
       "severity": "critical",
       "material": 501206880,
@@ -1092,7 +1092,7 @@
         "operation_number": 50,
         "bom_component": "",
         "wrong_value": "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0",
-        "source_field": "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01 / Standard_Value_PLPO_VGW02 / Standard_Value_PLPO_VGW03"
+        "source_field": "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01-03"
       }
     }
   ],
@@ -2083,9 +2083,9 @@
         }
       }
     ],
-    "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_E4CBDCFB": [
+    "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_422B8186": [
       {
-        "rule_id": "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_E4CBDCFB",
+        "rule_id": "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_422B8186",
         "rule_name": "NL final inspection workload check",
         "severity": "critical",
         "material": 501009160,
@@ -2120,11 +2120,11 @@
           "operation_number": 60,
           "bom_component": "",
           "wrong_value": "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0",
-          "source_field": "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01 / Standard_Value_PLPO_VGW02 / Standard_Value_PLPO_VGW03"
+          "source_field": "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01-03"
         }
       },
       {
-        "rule_id": "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_E4CBDCFB",
+        "rule_id": "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_422B8186",
         "rule_name": "NL final inspection workload check",
         "severity": "critical",
         "material": 501009160,
@@ -2159,11 +2159,11 @@
           "operation_number": 60,
           "bom_component": "",
           "wrong_value": "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0",
-          "source_field": "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01 / Standard_Value_PLPO_VGW02 / Standard_Value_PLPO_VGW03"
+          "source_field": "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01-03"
         }
       },
       {
-        "rule_id": "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_E4CBDCFB",
+        "rule_id": "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_422B8186",
         "rule_name": "NL final inspection workload check",
         "severity": "critical",
         "material": 501206880,
@@ -2198,7 +2198,7 @@
           "operation_number": 50,
           "bom_component": "",
           "wrong_value": "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0",
-          "source_field": "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01 / Standard_Value_PLPO_VGW02 / Standard_Value_PLPO_VGW03"
+          "source_field": "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01-03"
         }
       }
     ]

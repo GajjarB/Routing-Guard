@@ -4,6 +4,7 @@ import logging
 import csv
 import io
 import json
+import os
 import re
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -20,9 +21,12 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlglot import exp
 
-from backend.agents.nl_rule_generator import generate_rule_from_text
+from backend.agents.ask_agent import AskError, generate_sql, summarize
+from backend.agents.ollama_control import OllamaControlError, find_ollama, start_ollama
 from backend.agents.rule_generator import generate_rules
 from backend.agents.rule_quality import check_rules
+from backend.agents.spec_extractor import VagueRuleError, build_rule, get_model, ollama_status, set_model
+from backend.datasource import DatabricksRestDataSource, DataSourceError, DuckDBDataSource
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "data"
@@ -80,6 +84,18 @@ class Rule(BaseModel):
 
 class NaturalLanguageRuleRequest(BaseModel):
     rule_text: str
+
+
+class AskRequest(BaseModel):
+    question: str
+
+
+class ModelRequest(BaseModel):
+    model: str
+
+
+class StartOllamaRequest(BaseModel):
+    models_path: str | None = None
 
 
 last_report: dict[str, Any] = {
@@ -259,6 +275,23 @@ def con():
             yield db
         finally:
             db.close()
+
+
+def data_source():
+    """Return the active data source.
+
+    Default is the local mock Databricks (DuckDB) bound to the current DB_PATH so
+    tests honour monkeypatching. Set DATA_SOURCE=databricks to use the real
+    Databricks SQL Warehouse REST API instead — no other code changes.
+    """
+    if os.environ.get("DATA_SOURCE", "mock").strip().lower() in {"databricks", "prod", "production"}:
+        return DatabricksRestDataSource()
+    return DuckDBDataSource(DB_PATH)
+
+
+def catalog_columns() -> dict[str, list[str]]:
+    """{table: [column names]} from the active source, for rule validation."""
+    return {table: sorted(existing_columns(table)) for table in TABLES}
 
 
 def normalize_col(col: str) -> str:
@@ -582,6 +615,37 @@ def validate_sql(sql: str, table: str, rule_columns: list[str]) -> str:
     return sql
 
 
+def validate_query(sql: str, limit: int = 200) -> str:
+    """Strong read-only gate for ad-hoc Ask Anything queries.
+
+    Like validate_sql but does not require a specific table/columns — only that
+    the statement is a SELECT over known tables and known columns, with a bounded
+    row count. Any unknown table or hallucinated column is rejected.
+    """
+    try:
+        tree = sqlglot.parse_one(sql, read="duckdb")
+    except sqlglot.errors.ParseError as exc:
+        raise HTTPException(status_code=400, detail=f"SQL parse failed: {exc}") from exc
+    if tree is None or (not isinstance(tree, exp.Select) and tree.find(exp.Select) is None):
+        raise HTTPException(status_code=400, detail="Only SELECT queries are allowed")
+    blocked_classes = tuple(cls for name in BLOCKED_SQL if (cls := getattr(exp, name, None)))
+    if blocked_classes and tree.find(*blocked_classes):
+        raise HTTPException(status_code=400, detail="Mutation or DDL SQL is blocked")
+    cte_names = {cte.alias for cte in tree.find_all(exp.CTE) if cte.alias}
+    referenced_tables = {t.name for t in tree.find_all(exp.Table)}
+    unknown_tables = referenced_tables - TABLES - cte_names
+    if unknown_tables:
+        raise HTTPException(status_code=400, detail=f"Unknown tables: {sorted(unknown_tables)}")
+    known_cols = all_known_columns()
+    aliases = {a.alias for a in tree.find_all(exp.Alias) if a.alias}
+    unknown_cols = sorted({c.name for c in tree.find_all(exp.Column) if c.name not in known_cols and c.name not in aliases})
+    if unknown_cols:
+        raise HTTPException(status_code=400, detail=f"Unknown columns: {unknown_cols}")
+    if not tree.args.get("limit"):
+        sql = f"SELECT * FROM ({sql}) AS ask_scope LIMIT {limit}"
+    return sql
+
+
 def load_excel(path: Path, table: str) -> dict[str, Any]:
     df = pd.read_excel(path, sheet_name=0)
     df.columns = [normalize_col(c) for c in df.columns]
@@ -603,17 +667,26 @@ def auto_load_data() -> None:
         load_excel(bom, "bom")
 
 
+def ensure_data_loaded() -> None:
+    """Keep demo/API calls resilient when the server starts with an empty DuckDB."""
+    auto_load_data()
+    missing = [table for table in TABLES if not existing_columns(table)]
+    if missing:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Sample data is not loaded. Put Michael_Ruhland_CA03.xlsx and "
+                "Michael_Ruhland_CS03.xlsx in data/, then click Demo reset or POST /upload."
+            ),
+        )
+
+
 def run_rule(rule: Rule) -> dict[str, Any]:
     safe_sql = validate_sql(rule.sql, rule.table, rule.columns)
-    with con() as db:
-        cursor = db.execute(safe_sql)
-        names = [desc[0] for desc in cursor.description]
-        rows = []
-        for values in cursor.fetchall():
-            row = {}
-            for name, value in zip(names, values):
-                row[name] = "" if value is None else value
-            rows.append(row)
+    try:
+        rows = data_source().rows(safe_sql)
+    except DataSourceError as exc:
+        raise HTTPException(status_code=502, detail=f"Data source error: {exc}") from exc
     issues = []
     for row in rows:
         source = str(row.get("source_field", ""))
@@ -656,10 +729,10 @@ def run_rule(rule: Rule) -> dict[str, Any]:
 def preview_rule(rule: Rule, limit: int = 10) -> list[dict[str, Any]]:
     validate_sql(rule.sql, rule.table, rule.columns)
     preview_sql = f"SELECT * FROM ({rule.sql}) AS nl_preview LIMIT {limit}"
-    with con() as db:
-        cursor = db.execute(preview_sql)
-        names = [desc[0] for desc in cursor.description]
-        return [dict(zip(names, ["" if value is None else value for value in values])) for values in cursor.fetchall()]
+    try:
+        return data_source().rows(preview_sql)
+    except DataSourceError as exc:
+        raise HTTPException(status_code=502, detail=f"Data source error: {exc}") from exc
 
 
 def build_report(results: list[dict[str, Any]]) -> dict[str, Any]:
@@ -682,6 +755,7 @@ def build_report(results: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def active_base_rules() -> list[Rule]:
+    ensure_data_loaded()
     generated = [generated_rule_to_rule(rule) for rule in generate_rules(parsed_schema())]
     return RULES + generated
 
@@ -714,11 +788,13 @@ async def upload(routing: UploadFile | None = File(None), bom: UploadFile | None
 
 @app.get("/schema")
 def schema() -> dict[str, Any]:
+    ensure_data_loaded()
     return parsed_schema()
 
 
 @app.get("/rules")
 def rules() -> list[dict[str, Any]]:
+    ensure_data_loaded()
     return [rule_payload(r) for r in get_all_rules()]
 
 
@@ -755,9 +831,10 @@ def demo_reset() -> dict[str, Any]:
 
 @app.post("/generate-rule-from-text")
 def generate_rule_from_text_endpoint(request: NaturalLanguageRuleRequest) -> dict[str, Any]:
+    ensure_data_loaded()
     try:
-        raw = generate_rule_from_text(request.rule_text, parsed_schema())
-    except ValueError as exc:
+        raw, meta = build_rule(request.rule_text, catalog_columns())
+    except VagueRuleError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     rule = Rule(
@@ -808,11 +885,108 @@ def generate_rule_from_text_endpoint(request: NaturalLanguageRuleRequest) -> dic
         "quality_warnings": quality["warnings"],
         "preview_rows": preview_rows,
         "saved": True,
+        "source": meta.get("source", "keyword"),
+        "model": meta.get("model"),
+    }
+
+
+@app.get("/catalog")
+def catalog() -> dict[str, Any]:
+    """INFORMATION_SCHEMA-style catalog from the active data source."""
+    ensure_data_loaded()
+    kind = os.environ.get("DATA_SOURCE", "mock").strip().lower()
+    label = "databricks" if kind in {"databricks", "prod", "production"} else "mock"
+    return {"data_source": label, "tables": catalog_columns()}
+
+
+@app.get("/llm-status")
+def llm_status() -> dict[str, Any]:
+    """Whether the local Ollama model is reachable (UI badge + diagnostics)."""
+    return ollama_status()
+
+
+@app.get("/ollama/models")
+def ollama_models() -> dict[str, Any]:
+    """List models already installed on this machine and the active one."""
+    status = ollama_status()
+    return {
+        "available": status.get("available", False),
+        "active_model": get_model(),
+        "installed_models": status.get("installed_models", []),
+        "host": status.get("host"),
+        "executable": find_ollama(),
+        "reason": status.get("reason"),
+    }
+
+
+@app.post("/ollama/model")
+def ollama_set_model(request: ModelRequest) -> dict[str, Any]:
+    """Switch the active model to any installed model (no restart needed)."""
+    try:
+        active = set_model(request.model)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    status = ollama_status()
+    installed = status.get("installed_models", [])
+    if status.get("available") and installed and active not in installed:
+        # Not fatal: the model may still be pullable, but warn the user.
+        return {"active_model": active, "warning": f"'{active}' is not in installed models: {installed}"}
+    return {"active_model": active}
+
+
+@app.post("/ollama/start")
+def ollama_start(request: StartOllamaRequest) -> dict[str, Any]:
+    """Start the local Ollama server, optionally from a custom models folder."""
+    try:
+        result = start_ollama(request.models_path)
+    except OllamaControlError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    result["status"] = ollama_status()
+    return result
+
+
+@app.post("/ask")
+def ask(request: AskRequest) -> dict[str, Any]:
+    """Ask Anything: natural-language, read-only Q&A over routing/BOM data.
+
+    Local Ollama writes a SELECT, the strong read-only gate validates it, the
+    DataSource runs it, and the model phrases a one-line answer. Read-only end to
+    end — no mutation path exists.
+    """
+    ensure_data_loaded()
+    try:
+        raw_sql = generate_sql(request.question, catalog_columns())
+    except AskError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    try:
+        safe_sql = validate_query(raw_sql)
+    except HTTPException as exc:
+        # Surface the offending SQL so the user can rephrase.
+        detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+        raise HTTPException(status_code=400, detail={"message": detail, "generated_sql": raw_sql}) from exc
+
+    try:
+        rows = data_source().rows(safe_sql)
+    except DataSourceError as exc:
+        raise HTTPException(status_code=502, detail=f"Data source error: {exc}") from exc
+
+    columns = list(rows[0].keys()) if rows else []
+    return {
+        "question": request.question,
+        "answer": summarize(request.question, rows),
+        "sql": raw_sql.strip(),
+        "columns": columns,
+        "rows": rows,
+        "row_count": len(rows),
+        "source": "ollama",
+        "model": ollama_status().get("model"),
     }
 
 
 @app.post("/run-rule/{rule_id}")
 def run_one(rule_id: str) -> dict[str, Any]:
+    ensure_data_loaded()
     sync_governance()
     rule = next((r for r in get_all_rules() if r.id == rule_id), None)
     if not rule:
@@ -822,6 +996,7 @@ def run_one(rule_id: str) -> dict[str, Any]:
 
 @app.post("/run-all")
 def run_all() -> dict[str, Any]:
+    ensure_data_loaded()
     sync_governance()
     active = [r for r in get_all_rules() if r.active]
     results = [run_rule(rule) for rule in active]
@@ -832,6 +1007,7 @@ def run_all() -> dict[str, Any]:
 
 @app.get("/governance")
 def governance() -> dict[str, Any]:
+    ensure_data_loaded()
     rules = get_all_rules()
     sync_governance(rules)
     quality = check_rules([rule.model_dump() for rule in rules], all_known_columns())
