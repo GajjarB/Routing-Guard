@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Local analytical DB (regenerated from data/*.xlsx on startup)
+validation.duckdb
+
+# Env
+.env
+
+# Node
+node_modules/
+
+# Playwright local artifacts
+.playwright-cli/

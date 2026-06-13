@@ -71,20 +71,23 @@ ollama pull qwen2.5-coder:7b
 ollama serve
 ```
 
-### Start Ollama and pick a model from the UI
+### Auto-detect (zero input)
 
-The **Ask Anything** tab has an Ollama control panel:
+The **Ask Anything** tab auto-detects Ollama on load — the user enters nothing:
 
-- **Start Ollama** — launches `ollama serve` for you (must be installed / on PATH).
-- **Model dropdown** — lists every model already installed on your machine; pick
-  any one as the active model (no restart). Default active model is
-  `qwen2.5-coder:7b`.
-- **Models folder** — if your models live on another drive, type that path (e.g.
-  `D:\ollama\models`) before clicking Start; it is passed to Ollama as
-  `OLLAMA_MODELS` so it loads models from there.
+1. finds the `ollama` binary on PATH,
+2. finds the models folder (OLLAMA_MODELS, `~/.ollama/models`, or scans every
+   drive on Windows),
+3. starts `ollama serve` if it is not already running,
+4. lists installed models and **auto-selects** the best one (keeps the current
+   model if installed; otherwise prefers a coder model for reliable SQL/JSON).
 
-Endpoints behind the panel: `GET /ollama/models`, `POST /ollama/model`,
-`POST /ollama/start`.
+Manual overrides are still there: a **Re-detect** button, a model **dropdown**,
+a **Start Ollama** button, and an optional **Models folder** field (only needed
+to override the auto-detected path). Default active model: `mistral:latest`.
+
+Endpoints: `POST /ollama/auto-detect`, `GET /ollama/models`,
+`POST /ollama/model`, `POST /ollama/start`.
 
 Env (all optional, sane defaults):
 

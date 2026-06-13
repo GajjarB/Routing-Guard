@@ -387,6 +387,29 @@ def test_start_ollama_missing_binary_returns_400(client, monkeypatch):
     assert "ollama" in response.text.lower()
 
 
+def test_ollama_auto_detect_shape(client):
+    response = client.post("/ollama/auto-detect")
+    assert response.status_code == 200
+    payload = response.json()
+    for key in ("executable", "models_dirs", "active_model", "installed_models", "running"):
+        assert key in payload
+    assert isinstance(payload["models_dirs"], list)
+
+
+def test_auto_select_keeps_installed_current(monkeypatch):
+    from backend.agents import ollama_control, spec_extractor
+
+    original = spec_extractor.get_model()
+    try:
+        spec_extractor.set_model("mistral:latest")
+        assert ollama_control.auto_select_model(["mistral:latest", "qwen2.5-coder:7b"]) == "mistral:latest"
+        # When current is absent, prefer a coder model.
+        spec_extractor.set_model("not-installed:1b")
+        assert ollama_control.auto_select_model(["mistral:latest", "qwen2.5-coder:7b"]) == "qwen2.5-coder:7b"
+    finally:
+        spec_extractor.set_model(original)
+
+
 def test_start_ollama_success(client, monkeypatch):
     monkeypatch.setattr(main, "start_ollama", lambda models_path=None: {"started": True, "ready": True})
     response = client.post("/ollama/start", json={"models_path": None})

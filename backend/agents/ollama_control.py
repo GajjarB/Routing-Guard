@@ -9,11 +9,20 @@ from __future__ import annotations
 
 import os
 import shutil
+import string
 import subprocess
 import sys
 import time
+from pathlib import Path
 
-from backend.agents.spec_extractor import OLLAMA_HOST
+from backend.agents.spec_extractor import OLLAMA_HOST, get_model, set_model
+
+# Model families preferred for structured JSON / SQL, best first. Used to
+# auto-pick a model when the active one is not installed.
+_MODEL_PREFERENCE = (
+    "qwen2.5-coder", "qwen3-coder", "deepseek-coder", "codellama", "sqlcoder",
+    "qwen2.5", "llama3.1", "llama3", "mistral", "gemma", "phi",
+)
 
 
 class OllamaControlError(RuntimeError):
@@ -23,6 +32,102 @@ class OllamaControlError(RuntimeError):
 def find_ollama() -> str | None:
     """Return the ollama executable path, or None if not on PATH."""
     return shutil.which("ollama")
+
+
+def detect_models_dirs() -> list[str]:
+    """Auto-detect existing Ollama model folders across the machine.
+
+    Checks OLLAMA_MODELS, the default ~/.ollama/models, and (on Windows) common
+    locations on every drive — so the user never has to type a path.
+    """
+    candidates: list[str] = []
+    env_dir = os.environ.get("OLLAMA_MODELS")
+    if env_dir:
+        candidates.append(env_dir)
+    candidates.append(str(Path.home() / ".ollama" / "models"))
+    if sys.platform.startswith("win"):
+        for letter in string.ascii_uppercase:
+            root = f"{letter}:\\"
+            if os.path.exists(root):
+                candidates.append(os.path.join(root, ".ollama", "models"))
+                candidates.append(os.path.join(root, "ollama", "models"))
+
+    existing: list[str] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        normalized = os.path.normpath(candidate)
+        key = normalized.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        if os.path.isdir(normalized):
+            existing.append(normalized)
+    return existing
+
+
+def auto_select_model(installed: list[str]) -> str:
+    """Pick the active model automatically.
+
+    Keeps the current model if it is installed; otherwise chooses the best
+    available by preference; otherwise the first installed. Returns the active
+    model name.
+    """
+    current = get_model()
+    if current in installed:
+        return current
+    for family in _MODEL_PREFERENCE:
+        for model in installed:
+            if model == family or model.startswith(family) or family in model:
+                return set_model(model)
+    if installed:
+        return set_model(installed[0])
+    return current
+
+
+def auto_detect(start: bool = True) -> dict[str, object]:
+    """One-call auto setup: locate, start if needed, list, and select a model.
+
+    The UI calls this on load so the user enters nothing.
+    """
+    from backend.agents.spec_extractor import _ollama_disabled, ollama_status
+
+    executable = find_ollama()
+    model_dirs = detect_models_dirs()
+    note: str | None = None
+    started = False
+
+    if _ollama_disabled():
+        start = False
+        note = "Ollama is disabled (OLLAMA_DISABLED); auto-start skipped."
+
+    running = _is_ready()
+    if not running and start and executable:
+        models_path = None
+        if model_dirs and not os.environ.get("OLLAMA_MODELS"):
+            models_path = model_dirs[0]
+        try:
+            result = start_ollama(models_path)
+            started = bool(result.get("started"))
+            running = bool(result.get("ready")) or _is_ready()
+        except OllamaControlError as exc:
+            note = str(exc)
+    elif not executable:
+        note = "Ollama not found on PATH. Install from https://ollama.com."
+
+    status = ollama_status()
+    installed = status.get("installed_models", []) if isinstance(status, dict) else []
+    active = auto_select_model(installed)
+
+    return {
+        "executable": executable,
+        "models_dirs": model_dirs,
+        "active_model": active,
+        "installed_models": installed,
+        "running": running or bool(status.get("available")),
+        "started": started,
+        "note": note,
+        "host": OLLAMA_HOST,
+    }
 
 
 def _is_ready(timeout: float = 1.5) -> bool:

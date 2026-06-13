@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from sqlglot import exp
 
 from backend.agents.ask_agent import AskError, generate_sql, summarize
-from backend.agents.ollama_control import OllamaControlError, find_ollama, start_ollama
+from backend.agents.ollama_control import OllamaControlError, auto_detect, find_ollama, start_ollama
 from backend.agents.rule_generator import generate_rules
 from backend.agents.rule_quality import check_rules
 from backend.agents.spec_extractor import VagueRuleError, build_rule, get_model, ollama_status, set_model
@@ -903,6 +903,15 @@ def catalog() -> dict[str, Any]:
 def llm_status() -> dict[str, Any]:
     """Whether the local Ollama model is reachable (UI badge + diagnostics)."""
     return ollama_status()
+
+
+@app.post("/ollama/auto-detect")
+def ollama_auto_detect() -> dict[str, Any]:
+    """Auto-detect Ollama: find binary + models, start if needed, pick a model.
+
+    The user enters nothing — the UI calls this on load.
+    """
+    return auto_detect(start=True)
 
 
 @app.get("/ollama/models")

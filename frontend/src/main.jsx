@@ -367,8 +367,35 @@ function OllamaControl() {
     }
   };
 
+  const autoDetect = async () => {
+    setBusy(true);
+    setErr("");
+    setMsg("");
+    try {
+      const detected = await api("/ollama/auto-detect", { method: "POST" });
+      setInfo({
+        available: detected.running,
+        active_model: detected.active_model,
+        installed_models: detected.installed_models,
+        executable: detected.executable,
+        models_dirs: detected.models_dirs,
+      });
+      const where = (detected.models_dirs || [])[0];
+      setMsg(
+        detected.running
+          ? `Auto-detected. Model: ${detected.active_model}${where ? " · models: " + where : ""}`
+          : detected.note || "Ollama not detected."
+      );
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Auto-detect on load: locate Ollama, start it, list models, pick one.
   useEffect(() => {
-    refresh();
+    autoDetect();
   }, []);
 
   const startOllama = async () => {
@@ -382,7 +409,7 @@ function OllamaControl() {
         body: JSON.stringify({ models_path: modelsPath.trim() || null }),
       });
       setMsg(result.already_running ? "Ollama already running." : result.ready ? "Ollama started and ready." : "Ollama starting…");
-      await refresh();
+      await autoDetect();
     } catch (e) {
       setErr(e.message);
     } finally {
@@ -401,6 +428,7 @@ function OllamaControl() {
       });
       setMsg(`Active model: ${result.active_model}${result.warning ? " — " + result.warning : ""}`);
       await refresh();
+      return result;
     } catch (e) {
       setErr(e.message);
     }
@@ -415,10 +443,11 @@ function OllamaControl() {
         <span className={`badge ${info?.available ? "" : "warning"}`}>
           {info?.available ? "running" : "offline"}
         </span>
-        <button type="button" onClick={refresh}><RefreshCw size={16} /> Refresh</button>
+        <span className="badge">auto-detected</span>
+        <button type="button" onClick={autoDetect} disabled={busy}><RefreshCw size={16} /> {busy ? "Detecting" : "Re-detect"}</button>
       </div>
 
-      <label className="fieldLabel" htmlFor="modelSelect">Model (already installed on this machine)</label>
+      <label className="fieldLabel" htmlFor="modelSelect">Model (auto-selected — change if you like)</label>
       {installed.length ? (
         <select
           id="modelSelect"
@@ -434,13 +463,18 @@ function OllamaControl() {
         <p className="empty">No installed models detected. Active: <strong>{info?.active_model || "?"}</strong>. Start Ollama or run <code>ollama pull qwen2.5-coder:7b</code>.</p>
       )}
 
-      <label className="fieldLabel" htmlFor="modelsPath">Models folder (optional — point to any drive that holds your models)</label>
+      <label className="fieldLabel" htmlFor="modelsPath">
+        Models folder (auto-detected — only fill to override)
+      </label>
+      {(info?.models_dirs || []).length > 0 && (
+        <p className="empty">Detected: {(info.models_dirs || []).join(" · ")}</p>
+      )}
       <input
         id="modelsPath"
         type="text"
         value={modelsPath}
         onChange={(e) => setModelsPath(e.target.value)}
-        placeholder="e.g. D:\\ollama\\models"
+        placeholder="auto — leave blank"
       />
       <div className="formActions">
         <button className="primary" onClick={startOllama} disabled={busy}>
