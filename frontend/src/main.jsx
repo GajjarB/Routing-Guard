@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { AlertTriangle, Database, Download, FileUp, History, ListChecks, MessageSquare, Play, PlusCircle, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Timer, UserCheck } from "lucide-react";
+import { AlertTriangle, Bot, Check, Copy, Database, Download, FileJson, FileUp, History, ListChecks, MessageSquare, Play, PlusCircle, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Timer, User, UserCheck } from "lucide-react";
 import "./styles.css";
 
 const API = "http://127.0.0.1:8000";
@@ -25,6 +25,37 @@ async function api(path, options) {
     throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
   }
   return payload;
+}
+
+function downloadFile(filename, content, mime = "text/plain") {
+  const blob = new Blob([content], { type: `${mime};charset=utf-8` });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+function toCsv(columns, rows) {
+  const escape = (value) => {
+    const text = value === null || value === undefined ? "" : String(value);
+    return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  };
+  const header = columns.map(escape).join(",");
+  const body = rows.map((row) => columns.map((c) => escape(row[c])).join(",")).join("\n");
+  return rows.length ? `${header}\n${body}` : header;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function Stat({ label, value, tone }) {
@@ -172,13 +203,15 @@ function App() {
         <button className={tab === "results" ? "active" : ""} onClick={() => setTab("results")}><AlertTriangle size={16} /> Results</button>
       </nav>
 
-      {tab === "dashboard" && <Dashboard summary={summary} report={report} rules={rules} governance={governance} />}
-      {tab === "schema" && <SchemaExplorer schema={schema} />}
-      {tab === "rules" && <Rules rules={rules} />}
-      {tab === "create" && <CreateRule onCreated={load} />}
-      {tab === "ask" && <AskAnything />}
-      {tab === "governance" && <Governance governance={governance} />}
-      {tab === "results" && <Results issues={issues} />}
+      <div className={`content ${tab === "ask" ? "contentFill" : ""}`}>
+        {tab === "dashboard" && <Dashboard summary={summary} report={report} rules={rules} governance={governance} />}
+        {tab === "schema" && <SchemaExplorer schema={schema} />}
+        {tab === "rules" && <Rules rules={rules} />}
+        {tab === "create" && <CreateRule onCreated={load} />}
+        {tab === "ask" && <AskAnything />}
+        {tab === "governance" && <Governance governance={governance} />}
+        {tab === "results" && <Results issues={issues} />}
+      </div>
     </main>
   );
 }
@@ -302,6 +335,13 @@ function CreateRule({ onCreated }) {
               <h2>{result.name}</h2>
               <span className={`badge ${result.severity}`}>{result.severity}</span>
               <span className="badge">auto-saved</span>
+              <button
+                type="button"
+                className="ghostBtn"
+                onClick={() => downloadFile(`${result.rule_id || "rule"}.json`, JSON.stringify(result, null, 2), "application/json")}
+              >
+                <Download size={14} /> Download rule
+              </button>
             </div>
             <p>{result.description}</p>
             <p>{result.business_impact}</p>
@@ -310,7 +350,10 @@ function CreateRule({ onCreated }) {
             </div>
           </div>
           <div className="panel">
-            <h2>SQL</h2>
+            <div className="sectionHeader">
+              <h2>SQL</h2>
+              <CopyButton text={result.sql.trim()} label="Copy SQL" />
+            </div>
             <pre>{result.sql.trim()}</pre>
           </div>
           <div className="panel">
@@ -352,247 +395,303 @@ function CreateRule({ onCreated }) {
   );
 }
 
-function OllamaControl() {
-  const [info, setInfo] = useState(null);
-  const [modelsPath, setModelsPath] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState("");
-  const [err, setErr] = useState("");
-
-  const refresh = async () => {
-    try {
-      setInfo(await api("/ollama/models"));
-    } catch (e) {
-      setErr(e.message);
-    }
-  };
-
-  const autoDetect = async () => {
-    setBusy(true);
-    setErr("");
-    setMsg("");
-    try {
-      const detected = await api("/ollama/auto-detect", { method: "POST" });
-      setInfo({
-        available: detected.running,
-        active_model: detected.active_model,
-        installed_models: detected.installed_models,
-        executable: detected.executable,
-        models_dirs: detected.models_dirs,
-      });
-      const where = (detected.models_dirs || [])[0];
-      setMsg(
-        detected.running
-          ? `Auto-detected. Model: ${detected.active_model}${where ? " · models: " + where : ""}`
-          : detected.note || "Ollama not detected."
-      );
-    } catch (e) {
-      setErr(e.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  // Auto-detect on load: locate Ollama, start it, list models, pick one.
-  useEffect(() => {
-    autoDetect();
-  }, []);
-
-  const startOllama = async () => {
-    setBusy(true);
-    setErr("");
-    setMsg("");
-    try {
-      const result = await api("/ollama/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ models_path: modelsPath.trim() || null }),
-      });
-      setMsg(result.already_running ? "Ollama already running." : result.ready ? "Ollama started and ready." : "Ollama starting…");
-      await autoDetect();
-    } catch (e) {
-      setErr(e.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const selectModel = async (model) => {
-    setErr("");
-    setMsg("");
-    try {
-      const result = await api("/ollama/model", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model }),
-      });
-      setMsg(`Active model: ${result.active_model}${result.warning ? " — " + result.warning : ""}`);
-      await refresh();
-      return result;
-    } catch (e) {
-      setErr(e.message);
-    }
-  };
-
-  const installed = info?.installed_models || [];
-
+function ResultTable({ columns, rows }) {
   return (
-    <div className="panel">
-      <div className="ruleHeader">
-        <h2>Ollama (local LLM)</h2>
-        <span className={`badge ${info?.available ? "" : "warning"}`}>
-          {info?.available ? "running" : "offline"}
-        </span>
-        <span className="badge">auto-detected</span>
-        <button type="button" onClick={autoDetect} disabled={busy}><RefreshCw size={16} /> {busy ? "Detecting" : "Re-detect"}</button>
-      </div>
-
-      <label className="fieldLabel" htmlFor="modelSelect">Model (auto-selected — change if you like)</label>
-      {installed.length ? (
-        <select
-          id="modelSelect"
-          value={info?.active_model || ""}
-          onChange={(e) => selectModel(e.target.value)}
-        >
-          {installed.map((m) => <option key={m} value={m}>{m}</option>)}
-          {info?.active_model && !installed.includes(info.active_model) && (
-            <option value={info.active_model}>{info.active_model} (active, not installed)</option>
+    <div className="miniTableWrap">
+      <table>
+        <thead>
+          <tr>{columns.map((c) => <th key={c}>{c}</th>)}</tr>
+        </thead>
+        <tbody>
+          {rows.map((row, index) => (
+            <tr key={index}>
+              {columns.map((c) => <td key={c}>{String(row[c] ?? "")}</td>)}
+            </tr>
+          ))}
+          {!rows.length && (
+            <tr><td className="empty" colSpan={Math.max(columns.length, 1)}>No rows matched.</td></tr>
           )}
-        </select>
-      ) : (
-        <p className="empty">No installed models detected. Active: <strong>{info?.active_model || "?"}</strong>. Start Ollama or run <code>ollama pull qwen2.5-coder:7b</code>.</p>
-      )}
-
-      <label className="fieldLabel" htmlFor="modelsPath">
-        Models folder (auto-detected — only fill to override)
-      </label>
-      {(info?.models_dirs || []).length > 0 && (
-        <p className="empty">Detected: {(info.models_dirs || []).join(" · ")}</p>
-      )}
-      <input
-        id="modelsPath"
-        type="text"
-        value={modelsPath}
-        onChange={(e) => setModelsPath(e.target.value)}
-        placeholder="auto — leave blank"
-      />
-      <div className="formActions">
-        <button className="primary" onClick={startOllama} disabled={busy}>
-          <Play size={16} /> {busy ? "Starting" : "Start Ollama"}
-        </button>
-        {info?.executable && <span className="saveStatus">found: {info.executable}</span>}
-      </div>
-      {msg && <p className="saveStatus">{msg}</p>}
-      {err && <div className="error">{err}</div>}
+        </tbody>
+      </table>
     </div>
   );
 }
 
+function CopyButton({ text, label = "Copy" }) {
+  const [done, setDone] = useState(false);
+  const onClick = async () => {
+    if (await copyText(text)) {
+      setDone(true);
+      setTimeout(() => setDone(false), 1400);
+    }
+  };
+  return (
+    <button type="button" className="ghostBtn" onClick={onClick}>
+      {done ? <Check size={14} /> : <Copy size={14} />} {done ? "Copied" : label}
+    </button>
+  );
+}
+
+function ChatMessage({ message }) {
+  const isUser = message.role === "user";
+  const columns = message.columns || [];
+  const rows = message.rows || [];
+  const stamp = message.ts || Date.now();
+  const hasData = !isUser && !message.error && message.sql;
+  return (
+    <div className={`msg ${isUser ? "user" : "bot"}`}>
+      <div className={`avatar ${isUser ? "user" : "bot"}`}>
+        {isUser ? <User size={17} /> : <Bot size={17} />}
+      </div>
+      <div className="msgBody">
+        <div className={`bubble ${message.error ? "error" : ""}`}>
+          <div className="bubbleText">{message.error || message.text}</div>
+        </div>
+        {hasData && (
+          <div className="msgActions">
+            <CopyButton text={message.text} label="Copy answer" />
+            {columns.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className="ghostBtn"
+                  onClick={() => downloadFile(`ask-result-${stamp}.csv`, toCsv(columns, rows), "text/csv")}
+                >
+                  <Download size={14} /> CSV
+                </button>
+                <button
+                  type="button"
+                  className="ghostBtn"
+                  onClick={() =>
+                    downloadFile(
+                      `ask-result-${stamp}.json`,
+                      JSON.stringify({ question: message.question, sql: message.sql, answer: message.text, columns, rows }, null, 2),
+                      "application/json",
+                    )
+                  }
+                >
+                  <FileJson size={14} /> JSON
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {hasData && (
+          <details className="msgDetails">
+            <summary>Show SQL &amp; data ({message.rowCount ?? rows.length} rows)</summary>
+            <div className="sqlBlock">
+              <pre>{message.sql}</pre>
+              <div className="sqlBlockActions"><CopyButton text={message.sql} label="Copy SQL" /></div>
+            </div>
+            <ResultTable columns={columns} rows={rows} />
+          </details>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const ASK_EXAMPLES = [
+  "How many routing operations have zero employees?",
+  "List materials whose BOM components have negative quantity",
+  "Which work centers appear with different employee counts?",
+  "Count BOM components missing a unit of measure",
+];
+
+let askMessageId = 0;
+
 function AskAnything() {
-  const [question, setQuestion] = useState("How many BOM components have a negative quantity?");
-  const [result, setResult] = useState(null);
+  const [question, setQuestion] = useState("");
+  const [messages, setMessages] = useState([]);
   const [busy, setBusy] = useState(false);
-  const [localError, setLocalError] = useState("");
-  const [showSql, setShowSql] = useState(false);
   const [llm, setLlm] = useState(null);
+  const [modelDraft, setModelDraft] = useState("");
+  const [modelBusy, setModelBusy] = useState(false);
+  const [modelMsg, setModelMsg] = useState(null);
+  const threadRef = useRef(null);
+  const inputRef = useRef(null);
 
   useEffect(() => {
-    api("/llm-status").then(setLlm).catch(() => setLlm({ available: false }));
+    api("/llm-status")
+      .then((s) => {
+        setLlm(s);
+        setModelDraft(s.model || "");
+      })
+      .catch(() => setLlm({ available: false }));
   }, []);
 
-  const ask = async () => {
+  const applyModel = async () => {
+    const next = modelDraft.trim();
+    if (!next || modelBusy) return;
+    setModelBusy(true);
+    setModelMsg(null);
+    try {
+      const res = await api("/llm/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: next }),
+      });
+      setLlm((prev) => ({ ...(prev || {}), model: res.active_model }));
+      setModelMsg({ ok: true, text: `Now using ${res.active_model}` });
+    } catch (e) {
+      setModelMsg({ ok: false, text: e.message });
+    } finally {
+      setModelBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    const node = threadRef.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [messages, busy]);
+
+  const autoGrow = (el) => {
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
+  };
+
+  const send = async (text) => {
+    const trimmed = (text ?? question).trim();
+    if (!trimmed || busy) return;
+    setQuestion("");
+    if (inputRef.current) inputRef.current.style.height = "auto";
+    // History from prior answered turns so follow-ups can refine.
+    const history = messages
+      .filter((m) => m.role === "assistant" && m.sql)
+      .map((m) => ({ question: m.question, sql: m.sql }));
+    setMessages((prev) => [...prev, { id: ++askMessageId, role: "user", text: trimmed }]);
     setBusy(true);
-    setLocalError("");
-    setResult(null);
     try {
       const payload = await api("/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question }),
+        body: JSON.stringify({ question: trimmed, history }),
       });
-      setResult(payload);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: ++askMessageId,
+          role: "assistant",
+          question: trimmed,
+          text: payload.answer,
+          sql: payload.sql,
+          columns: payload.columns || [],
+          rows: payload.rows || [],
+          rowCount: payload.row_count,
+          ts: Date.now(),
+        },
+      ]);
     } catch (e) {
-      setLocalError(e.message);
+      setMessages((prev) => [...prev, { id: ++askMessageId, role: "assistant", error: e.message }]);
     } finally {
       setBusy(false);
+      if (inputRef.current) inputRef.current.focus();
     }
   };
 
-  const examples = [
-    "How many routing operations have zero employees?",
-    "List materials whose BOM components have negative quantity",
-    "Which work centers appear with different employee counts?",
-    "Count BOM components missing a unit of measure",
-  ];
+  const onKeyDown = (event) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      send();
+    }
+  };
 
-  const columns = result?.columns || [];
-  const rows = result?.rows || [];
+  const newChat = () => {
+    setMessages([]);
+    setQuestion("");
+    if (inputRef.current) inputRef.current.focus();
+  };
+
+  const empty = messages.length === 0;
 
   return (
-    <section className="createGrid">
-      <OllamaControl />
-      <div className="panel">
+    <section className="askChat">
+      <div className="askChatHead">
         <div className="ruleHeader">
+          <MessageSquare size={18} />
           <h2>Ask Anything</h2>
           {llm && (
-            <span className={`badge ${llm.available ? "" : "warning"}`}>
-              {llm.available ? `LLM ready: ${llm.model}` : "Ollama offline"}
+            <span className={`badge ${llm.available ? "ok" : "warning"}`}>
+              {llm.available ? `LLM: ${llm.model}` : "OpenRouter not configured"}
             </span>
           )}
         </div>
-        <p>Ask a question in plain English. The local LLM writes a read-only query, it is safety-checked, run on the data, and answered with results. No data leaves your machine.</p>
-        <label className="fieldLabel" htmlFor="question">Your question</label>
-        <textarea id="question" value={question} onChange={(e) => setQuestion(e.target.value)} rows={4} />
-        <div className="formActions">
-          <button className="primary" onClick={ask} disabled={busy || !question.trim()}>
-            <Send size={18} /> {busy ? "Thinking" : "Ask"}
-          </button>
-        </div>
-        <div className="sourcePills">
-          {examples.map((text) => (
-            <button className="badge" key={text} onClick={() => setQuestion(text)} type="button">{text}</button>
-          ))}
-        </div>
-        {!llm?.available && (
-          <p className="empty">Ask Anything needs a local Ollama model. Install from ollama.com, run <code>ollama pull qwen2.5-coder:7b</code> and <code>ollama serve</code>.</p>
-        )}
-        {localError && <div className="error">{localError}</div>}
+        <button type="button" onClick={newChat} disabled={busy || empty}>
+          <Sparkles size={16} /> New chat
+        </button>
       </div>
 
-      {result && (
-        <>
-          <div className="panel">
-            <h2>Answer</h2>
-            <p>{result.answer}</p>
-            <div className="formActions">
-              <button type="button" onClick={() => setShowSql((v) => !v)}>
-                {showSql ? "Hide" : "Show"} SQL ({result.row_count} rows)
-              </button>
+      <div className="modelBar">
+        <label htmlFor="modelInput">Model</label>
+        <input
+          id="modelInput"
+          type="text"
+          value={modelDraft}
+          onChange={(e) => setModelDraft(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && applyModel()}
+          placeholder="e.g. nvidia/nemotron-3-ultra-550b-a55b:free"
+          spellCheck={false}
+        />
+        <button
+          type="button"
+          onClick={applyModel}
+          disabled={modelBusy || !modelDraft.trim() || modelDraft.trim() === llm?.model}
+        >
+          {modelBusy ? "Applying…" : "Apply"}
+        </button>
+        <a href="https://openrouter.ai/models?max_price=0" target="_blank" rel="noreferrer">
+          Browse free models ↗
+        </a>
+        {modelMsg && (
+          <span className={modelMsg.ok ? "modelMsg ok" : "modelMsg err"}>{modelMsg.text}</span>
+        )}
+      </div>
+
+      <div className="askThread" ref={threadRef}>
+        {empty ? (
+          <div className="askEmpty">
+            <div className="avatar bot"><Bot size={22} /></div>
+            <h3>Ask anything about your routing &amp; BOM data</h3>
+            <p>Plain English in, a clear answer out. The model writes a read-only query, it is safety-checked and run on your data, then explains the result. Ask follow-ups to refine (e.g. “only critical”, “group by material”) and download any result as CSV or JSON.</p>
+            {!llm?.available && (
+              <div className="error">Needs an OpenRouter API key — get a free one at <code>openrouter.ai/keys</code> and set <code>OPENROUTER_API_KEY</code> in your <code>.env</code>.</div>
+            )}
+            <div className="exampleChips">
+              {ASK_EXAMPLES.map((text) => (
+                <button key={text} type="button" onClick={() => send(text)} disabled={busy || !llm?.available}>{text}</button>
+              ))}
             </div>
-            {showSql && <pre>{result.sql}</pre>}
           </div>
-          <div className="panel">
-            <h2>Results</h2>
-            <div className="tableWrap">
-              <table>
-                <thead>
-                  <tr>{columns.map((c) => <th key={c}>{c}</th>)}</tr>
-                </thead>
-                <tbody>
-                  {rows.map((row, index) => (
-                    <tr key={index}>
-                      {columns.map((c) => <td key={c}>{String(row[c] ?? "")}</td>)}
-                    </tr>
-                  ))}
-                  {!rows.length && (
-                    <tr><td className="empty" colSpan={Math.max(columns.length, 1)}>No rows matched.</td></tr>
-                  )}
-                </tbody>
-              </table>
+        ) : (
+          messages.map((message) => <ChatMessage key={message.id} message={message} />)
+        )}
+        {busy && (
+          <div className="msg bot">
+            <div className="avatar bot"><Bot size={17} /></div>
+            <div className="msgBody">
+              <div className="bubble">
+                <div className="thinking"><span></span><span></span><span></span></div>
+              </div>
             </div>
           </div>
-        </>
-      )}
+        )}
+      </div>
+
+      <div className="askComposer">
+        <textarea
+          ref={inputRef}
+          value={question}
+          onChange={(e) => { setQuestion(e.target.value); autoGrow(e.target); }}
+          onKeyDown={onKeyDown}
+          rows={1}
+          disabled={!llm?.available}
+          placeholder={llm?.available ? "Ask a question…  (Enter to send, Shift+Enter for a new line)" : "Set OPENROUTER_API_KEY to start asking…"}
+        />
+        <button className="primary" onClick={() => send()} disabled={busy || !question.trim() || !llm?.available}>
+          <Send size={18} /> {busy ? "Thinking" : "Send"}
+        </button>
+      </div>
     </section>
   );
 }
@@ -731,14 +830,22 @@ function Results({ issues }) {
   const exportCsv = () => {
     window.location.href = `${API}/report/export`;
   };
+  const exportJson = () => {
+    downloadFile("wieland_validation_issues.json", JSON.stringify(issues, null, 2), "application/json");
+  };
 
   return (
     <section className="panel">
       <div className="sectionHeader">
-        <h2>Validation issues</h2>
-        <button onClick={exportCsv}>
-          <Download size={18} /> Export CSV
-        </button>
+        <h2>Validation issues <span className="countPill">{issues.length}</span></h2>
+        <div className="ruleHeader">
+          <button onClick={exportCsv} disabled={!issues.length}>
+            <Download size={18} /> Export CSV
+          </button>
+          <button onClick={exportJson} disabled={!issues.length}>
+            <FileJson size={18} /> Export JSON
+          </button>
+        </div>
       </div>
       <div className="tableWrap">
         <table>

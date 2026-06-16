@@ -26,8 +26,8 @@ The SAP source-of-record remains protected: the app has no SAP write path and no
 - Data source: swappable `DataSource` layer — local **mock Databricks** (DuckDB, default) or real **Databricks SQL Warehouse REST API** (one env swap)
 - SQL safety: SQLGlot
 - Frontend: React + Vite
-- Rule authoring: **local Ollama LLM** (free, offline, no data leaves the machine) → structured spec → deterministic compiler; keyword fallback when Ollama is absent
-- Cost: **zero** — every dependency is free/open-source, no paid API key anywhere
+- Rule authoring: **OpenRouter LLM** (free model `nex-agi/nex-n2-pro:free`) → structured spec → deterministic compiler; deterministic keyword fallback when no key is set
+- Cost: **free model** on OpenRouter (requires a free OpenRouter API key); the rest of the stack is free/open-source
 
 ## Architecture: swappable data source
 
@@ -44,58 +44,52 @@ REST contract**:
 Going live = set `DATA_SOURCE=databricks` + host/warehouse/token env vars. No
 code above the data layer changes.
 
-## AI rule authoring (local Ollama, free)
+## AI rule authoring (OpenRouter, free model)
 
-Plain-English idea → **Ollama** proposes a *structured JSON spec* (never raw SQL)
-→ deterministic compiler validates every field against the **live catalog** and
-emits safe templated SQL → SQLGlot gate → live preview.
+Plain-English idea → **OpenRouter** (`nex-agi/nex-n2-pro:free`) proposes a
+*structured JSON spec* (never raw SQL) → deterministic compiler validates every
+field against the **live catalog** and emits safe templated SQL → SQLGlot gate →
+live preview.
 
-A hallucinated column is rejected before any SQL exists. If Ollama is not
-installed/running, a keyword extractor produces the spec instead, so the app is
-always executable.
+A hallucinated column is rejected before any SQL exists. If no API key is set
+(or `OPENROUTER_DISABLED=1`), a keyword extractor produces the spec instead, so
+the app is always executable.
 
 ### Ask Anything (read-only Q&A)
 
 The **Ask Anything** tab lets a user type any question about routing/BOM data
-("how many BOM components have negative quantity?"). The local LLM writes a
-read-only `SELECT`, the strong query gate validates it (SELECT-only, known
+("how many BOM components have negative quantity?"). The OpenRouter model writes
+a read-only `SELECT`, the strong query gate validates it (SELECT-only, known
 tables/columns only, forced `LIMIT`), the DataSource runs it, and the model
 phrases a one-line answer over the returned rows. The generated SQL is shown for
-traceability. No mutation path exists; needs Ollama running.
+traceability. No mutation path exists.
 
-Install the free model once:
+> **Cloud note:** OpenRouter is a hosted service. The question and the data
+> schema (and a small sample of result rows, for the summary) are sent to the
+> OpenRouter cloud. This replaces the earlier fully-offline Ollama setup.
 
-```powershell
-# https://ollama.com  (free, local)
-ollama pull qwen2.5-coder:7b
-ollama serve
-```
+### Setup (one free key)
 
-### Auto-detect (zero input)
-
-The **Ask Anything** tab auto-detects Ollama on load — the user enters nothing:
-
-1. finds the `ollama` binary on PATH,
-2. finds the models folder (OLLAMA_MODELS, `~/.ollama/models`, or scans every
-   drive on Windows),
-3. starts `ollama serve` if it is not already running,
-4. lists installed models and **auto-selects** the best one (keeps the current
-   model if installed; otherwise prefers a coder model for reliable SQL/JSON).
-
-Manual overrides are still there: a **Re-detect** button, a model **dropdown**,
-a **Start Ollama** button, and an optional **Models folder** field (only needed
-to override the auto-detected path). Default active model: `mistral:latest`.
-
-Endpoints: `POST /ollama/auto-detect`, `GET /ollama/models`,
-`POST /ollama/model`, `POST /ollama/start`.
-
-Env (all optional, sane defaults):
+1. Create a free key at https://openrouter.ai/keys
+2. Put it in `.env` at the repo root (gitignored — never committed):
 
 ```text
-OLLAMA_HOST=http://localhost:11434
-OLLAMA_MODEL=qwen2.5-coder:7b
-OLLAMA_DISABLED=1          # force keyword fallback (e.g. for tests)
-DATA_SOURCE=mock           # or: databricks
+OPENROUTER_API_KEY=sk-or-...
+```
+
+That's it. The **Ask Anything** tab shows a badge (`LLM ready: <model>` or
+`OpenRouter not configured`). Switch models at runtime via `POST /llm/model`.
+
+Endpoints: `GET /llm-status`, `POST /llm/model`.
+
+Env (defaults are sane; only the key is required to enable the LLM):
+
+```text
+OPENROUTER_API_KEY=          # required to enable the LLM
+OPENROUTER_MODEL=nex-agi/nex-n2-pro:free
+OPENROUTER_TIMEOUT=60
+OPENROUTER_DISABLED=         # set 1 to force keyword fallback (e.g. for tests)
+DATA_SOURCE=mock             # or: databricks
 ```
 
 ## Run Locally
@@ -250,11 +244,12 @@ Rules also expose:
 - `POST /upload`
 - `GET /schema`
 - `GET /catalog` (INFORMATION_SCHEMA-style, from active data source)
-- `GET /llm-status` (is local Ollama reachable)
+- `GET /llm-status` (is OpenRouter configured)
+- `POST /llm/model` (switch the active OpenRouter model)
 - `GET /rules`
 - `POST /demo-reset`
-- `POST /generate-rule-from-text` (Ollama → spec → compiler; response includes `source`: `ollama` or `keyword`)
-- `POST /ask` (Ask Anything: read-only NL Q&A — Ollama writes a SELECT, gated + run, answered with rows)
+- `POST /generate-rule-from-text` (OpenRouter → spec → compiler; response includes `source`: `openrouter` or `keyword`)
+- `POST /ask` (Ask Anything: read-only NL Q&A — OpenRouter writes a SELECT, gated + run, answered with rows)
 - `POST /run-rule/{rule_id}`
 - `POST /run-all`
 - `GET /report`

@@ -11,9 +11,10 @@ import backend.main as main
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DB_PATH", tmp_path / "test_validation.duckdb")
     monkeypatch.setattr(main, "REPORT_PATH", tmp_path / "test_report.json")
-    # Force the deterministic keyword path so tests never depend on a running
-    # Ollama instance. The Ollama path is exercised separately by mocking.
-    monkeypatch.setenv("OLLAMA_DISABLED", "1")
+    # Force the deterministic keyword path so tests never call the OpenRouter
+    # cloud. The LLM path is exercised separately by mocking.
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("OPENROUTER_DISABLED", "1")
     monkeypatch.setenv("DATA_SOURCE", "mock")
     with TestClient(main.app) as test_client:
         yield test_client
@@ -224,7 +225,9 @@ def test_catalog_endpoint(client):
 def test_llm_status_reports_disabled_in_tests(client):
     response = client.get("/llm-status")
     assert response.status_code == 200
-    assert response.json()["available"] is False
+    payload = response.json()
+    assert payload["available"] is False
+    assert payload["provider"] == "openrouter"
 
 
 # --- Rule compiler + catalog validation -----------------------------------
@@ -258,14 +261,12 @@ def test_compiler_unknown_operator_rejected():
         compile_spec(spec, catalog)
 
 
-# --- Ollama path (mocked, no real model needed) ----------------------------
+# --- OpenRouter LLM path (mocked, no real API call) -------------------------
 
-def test_ollama_spec_path_used_when_model_returns_valid_json(client, monkeypatch):
+def test_llm_spec_path_used_when_model_returns_valid_json(client, monkeypatch):
     from backend.agents import spec_extractor
 
-    monkeypatch.setenv("OLLAMA_DISABLED", "0")
-
-    def fake_ollama(text):
+    def fake_llm(text):
         return {
             "table": "bom",
             "field": "Component_Quantity_STPO_MENGE",
@@ -273,22 +274,20 @@ def test_ollama_spec_path_used_when_model_returns_valid_json(client, monkeypatch
             "severity": "critical",
         }
 
-    monkeypatch.setattr(spec_extractor, "_ollama_spec", fake_ollama)
+    monkeypatch.setattr(spec_extractor, "_llm_spec", fake_llm)
     rule, meta = spec_extractor.build_rule("flag negative component quantities", main.catalog_columns())
-    assert meta["source"] == "ollama"
+    assert meta["source"] == "openrouter"
     assert rule["table"] == "bom"
     assert rule["sql"].strip().upper().startswith("SELECT")
 
 
-def test_ollama_hallucination_falls_back_to_keyword(client, monkeypatch):
+def test_llm_hallucination_falls_back_to_keyword(client, monkeypatch):
     from backend.agents import spec_extractor
 
-    monkeypatch.setenv("OLLAMA_DISABLED", "0")
-
-    def bad_ollama(text):
+    def bad_llm(text):
         return {"table": "bom", "field": "Nonexistent_COL", "operator": "is_zero"}
 
-    monkeypatch.setattr(spec_extractor, "_ollama_spec", bad_ollama)
+    monkeypatch.setattr(spec_extractor, "_llm_spec", bad_llm)
     # Keyword path can still build this from the text, proving safe fallback.
     rule, meta = spec_extractor.build_rule("Find BOM component quantity that is negative", main.catalog_columns())
     assert meta["source"] == "keyword"
@@ -297,10 +296,37 @@ def test_ollama_hallucination_falls_back_to_keyword(client, monkeypatch):
 
 # --- Ask Anything (read-only NL Q&A) ---------------------------------------
 
-def test_ask_returns_503_when_ollama_disabled(client):
+def test_ask_returns_503_when_llm_disabled(client):
     response = client.post("/ask", json={"question": "How many BOM components have negative quantity?"})
     assert response.status_code == 503
-    assert "ollama" in response.text.lower()
+    assert "openrouter" in response.text.lower()
+
+
+def test_ask_history_context_includes_prior_turns():
+    from backend.agents.ask_agent import _history_context
+
+    ctx = _history_context([{"question": "count negative qty", "sql": "SELECT COUNT(*) FROM bom"}])
+    assert "count negative qty" in ctx
+    assert "SELECT COUNT(*) FROM bom" in ctx
+    assert _history_context([]) == ""
+    assert _history_context(None) == ""
+
+
+def test_ask_forwards_history_to_generate_sql(client, monkeypatch):
+    captured = {}
+
+    def fake_generate(question, catalog=None, history=None):
+        captured["history"] = history
+        return "SELECT Material_MAST_MATNR FROM bom LIMIT 5"
+
+    monkeypatch.setattr(main, "generate_sql", fake_generate)
+    monkeypatch.setattr(main, "summarize", lambda question, rows, sql=None: "ok")
+    response = client.post(
+        "/ask",
+        json={"question": "only critical", "history": [{"question": "list issues", "sql": "SELECT 1"}]},
+    )
+    assert response.status_code == 200
+    assert captured["history"] == [{"question": "list issues", "sql": "SELECT 1"}]
 
 
 def test_validate_query_blocks_mutation(client):
@@ -327,93 +353,55 @@ def test_ask_with_mocked_model_returns_rows(client, monkeypatch):
     monkeypatch.setattr(
         main,
         "generate_sql",
-        lambda question, catalog=None: "SELECT Material_MAST_MATNR FROM bom WHERE TRY_CAST(Component_Quantity_STPO_MENGE AS DOUBLE) < 0 LIMIT 5",
+        lambda question, catalog=None, history=None: "SELECT Material_MAST_MATNR FROM bom WHERE TRY_CAST(Component_Quantity_STPO_MENGE AS DOUBLE) < 0 LIMIT 5",
     )
-    monkeypatch.setattr(main, "summarize", lambda question, rows: f"{len(rows)} components have negative quantity.")
+    monkeypatch.setattr(main, "summarize", lambda question, rows, sql=None: f"{len(rows)} components have negative quantity.")
     response = client.post("/ask", json={"question": "Which BOM components have negative quantity?"})
     assert response.status_code == 200
     payload = response.json()
-    assert payload["source"] == "ollama"
+    assert payload["source"] == "openrouter"
     assert "answer" in payload
     assert payload["sql"].upper().startswith("SELECT")
     assert payload["row_count"] == len(payload["rows"])
 
 
 def test_ask_invalid_sql_from_model_returns_400(client, monkeypatch):
-    monkeypatch.setattr(main, "generate_sql", lambda question, catalog=None: "SELECT made_up_column FROM routing")
+    monkeypatch.setattr(main, "generate_sql", lambda question, catalog=None, history=None: "SELECT made_up_column FROM routing")
     response = client.post("/ask", json={"question": "anything"})
     assert response.status_code == 400
     assert response.json()["detail"]["generated_sql"] == "SELECT made_up_column FROM routing"
 
 
-# --- Ollama model selection + start ----------------------------------------
-
-def test_ollama_models_endpoint_shape(client):
-    response = client.get("/ollama/models")
-    assert response.status_code == 200
-    payload = response.json()
-    assert "active_model" in payload
-    assert "installed_models" in payload
-    assert payload["active_model"]  # defaults to qwen2.5-coder:7b
-
+# --- OpenRouter model selection --------------------------------------------
 
 def test_set_active_model(client):
-    from backend.agents import spec_extractor
+    from backend.agents import llm
 
-    original = spec_extractor.get_model()
+    original = llm.get_model()
     try:
-        response = client.post("/ollama/model", json={"model": "llama3.1:8b"})
+        response = client.post("/llm/model", json={"model": "openai/gpt-oss-20b:free"})
         assert response.status_code == 200
-        assert response.json()["active_model"] == "llama3.1:8b"
-        assert spec_extractor.get_model() == "llama3.1:8b"
+        assert response.json()["active_model"] == "openai/gpt-oss-20b:free"
+        assert llm.get_model() == "openai/gpt-oss-20b:free"
     finally:
-        spec_extractor.set_model(original)
+        llm.set_model(original)
 
 
 def test_set_empty_model_rejected(client):
-    response = client.post("/ollama/model", json={"model": "   "})
+    response = client.post("/llm/model", json={"model": "   "})
     assert response.status_code == 400
 
 
-def test_start_ollama_missing_binary_returns_400(client, monkeypatch):
-    from backend.agents.ollama_control import OllamaControlError
+def test_llm_default_model_is_free_nex(client):
+    from backend.agents import llm
 
-    def boom(models_path=None):
-        raise OllamaControlError("Could not find 'ollama' on PATH.")
-
-    monkeypatch.setattr(main, "start_ollama", boom)
-    response = client.post("/ollama/start", json={})
-    assert response.status_code == 400
-    assert "ollama" in response.text.lower()
+    assert llm.OPENROUTER_MODEL == "nex-agi/nex-n2-pro:free"
 
 
-def test_ollama_auto_detect_shape(client):
-    response = client.post("/ollama/auto-detect")
-    assert response.status_code == 200
-    payload = response.json()
-    for key in ("executable", "models_dirs", "active_model", "installed_models", "running"):
-        assert key in payload
-    assert isinstance(payload["models_dirs"], list)
+def test_chat_raises_when_disabled(monkeypatch):
+    from backend.agents import llm
 
-
-def test_auto_select_keeps_installed_current(monkeypatch):
-    from backend.agents import ollama_control, spec_extractor
-
-    original = spec_extractor.get_model()
-    try:
-        spec_extractor.set_model("mistral:latest")
-        assert ollama_control.auto_select_model(["mistral:latest", "qwen2.5-coder:7b"]) == "mistral:latest"
-        # When current is absent, prefer a coder model.
-        spec_extractor.set_model("not-installed:1b")
-        assert ollama_control.auto_select_model(["mistral:latest", "qwen2.5-coder:7b"]) == "qwen2.5-coder:7b"
-    finally:
-        spec_extractor.set_model(original)
-
-
-def test_start_ollama_success(client, monkeypatch):
-    monkeypatch.setattr(main, "start_ollama", lambda models_path=None: {"started": True, "ready": True})
-    response = client.post("/ollama/start", json={"models_path": None})
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["started"] is True
-    assert "status" in payload
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("OPENROUTER_DISABLED", "1")
+    with pytest.raises(llm.LLMError):
+        llm.chat("system", "user")

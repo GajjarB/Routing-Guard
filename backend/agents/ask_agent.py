@@ -1,13 +1,12 @@
 """Ask Anything — natural-language Q&A over routing/BOM data.
 
-Read-only. The local Ollama model writes a DuckDB SELECT grounded on the real
+Read-only. The OpenRouter model writes a DuckDB SELECT grounded on the real
 catalog; the caller (main) runs it through the strong SELECT-only gate and the
-DataSource. A second, optional model call phrases a one-line answer from the
-rows — if it fails, a plain row-count summary is used instead, so results are
-never blocked.
+DataSource. A second model call phrases a one-line answer from the rows — if it
+fails, a plain row-count summary is used instead, so results are never blocked.
 
-No keyword fallback here: open-ended Q&A genuinely needs the LLM, so when Ollama
-is unavailable the agent raises a clear, actionable error.
+No keyword fallback here: open-ended Q&A genuinely needs the LLM, so when
+OpenRouter is unavailable the agent raises a clear, actionable error.
 """
 
 from __future__ import annotations
@@ -16,13 +15,8 @@ import json
 import re
 from typing import Any
 
-from backend.agents.spec_extractor import (
-    OLLAMA_HOST,
-    OLLAMA_MODEL,
-    OLLAMA_TIMEOUT,
-    MUTATION_WORDS,
-    _ollama_disabled,
-)
+from backend.agents.llm import LLMError, chat, llm_disabled
+from backend.agents.spec_extractor import MUTATION_WORDS
 
 # Compact, business-relevant schema shown to the model. The strong read-only
 # gate in main validates against the full real catalog, so this is grounding,
@@ -49,13 +43,24 @@ _SQL_SYSTEM = (
 )
 
 _ANSWER_SYSTEM = (
-    "You summarize SQL query results for a business user in ONE short, factual "
-    "sentence. Be precise and do not invent numbers beyond the rows given."
+    "You are a data analyst answering a business user's question about SAP "
+    "routing/BOM data. You are given the question, the SQL that ran, and the "
+    "result rows as JSON. Write a clear, helpful answer in plain English.\n"
+    "Guidelines:\n"
+    "- Lead with the direct answer to the question (the key number or finding).\n"
+    "- Add brief, useful context: call out notable values, materials, or "
+    "patterns visible in the rows.\n"
+    "- If several rows matched, you may summarise them (e.g. ranges, the top "
+    "few) instead of listing everything — the full table is shown separately.\n"
+    "- Use ONLY values present in the rows. Never invent numbers or facts.\n"
+    "- If no rows matched, say so plainly and suggest what that means.\n"
+    "- Keep it concise: 1-4 short sentences or a few bullet lines. Plain text "
+    "(simple '- ' bullets are fine). Do not output markdown tables or code."
 )
 
 
 class AskError(RuntimeError):
-    """Raised when the Q&A agent cannot serve a question (e.g. Ollama down)."""
+    """Raised when the Q&A agent cannot serve a question (e.g. LLM not configured)."""
 
 
 def _strip_sql(text: str) -> str:
@@ -69,36 +74,16 @@ def _strip_sql(text: str) -> str:
     return cleaned
 
 
-def _ollama_chat(system: str, user: str, *, as_json: bool = False) -> str:
-    if _ollama_disabled():
+def _llm_chat(system: str, user: str) -> str:
+    if llm_disabled():
         raise AskError(
-            "Ask Anything needs the local Ollama model. It is currently disabled "
-            "(OLLAMA_DISABLED). Unset it and start Ollama with `ollama serve`."
+            "Ask Anything needs an OpenRouter model. Set OPENROUTER_API_KEY in "
+            "your .env (free key at https://openrouter.ai/keys), then try again."
         )
     try:
-        import httpx
-
-        payload: dict[str, Any] = {
-            "model": OLLAMA_MODEL,
-            "stream": False,
-            "options": {"temperature": 0},
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-        }
-        if as_json:
-            payload["format"] = "json"
-        response = httpx.post(f"{OLLAMA_HOST}/api/chat", json=payload, timeout=OLLAMA_TIMEOUT)
-        response.raise_for_status()
-        return response.json().get("message", {}).get("content", "") or ""
-    except AskError:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        raise AskError(
-            "Local Ollama model is not reachable. Install it from https://ollama.com, "
-            f"run `ollama pull {OLLAMA_MODEL}` and `ollama serve`, then try again."
-        ) from exc
+        return chat(system, user)
+    except LLMError as exc:
+        raise AskError(str(exc)) from exc
 
 
 def guard_question(question: str) -> str:
@@ -111,25 +96,66 @@ def guard_question(question: str) -> str:
     return cleaned
 
 
-def generate_sql(question: str, catalog: dict[str, list[str]] | None = None) -> str:
-    """Turn a question into a single read-only SQL string (unvalidated)."""
+def _history_context(history: list[dict[str, Any]] | None) -> str:
+    """Render prior turns so follow-ups ('now only critical') can be resolved.
+
+    Each item is {"question": str, "sql": str}. Only the last few are used to
+    keep the prompt small and focused.
+    """
+    if not history:
+        return ""
+    lines: list[str] = []
+    for turn in history[-4:]:
+        q = str(turn.get("question", "")).strip()
+        sql = str(turn.get("sql", "")).strip()
+        if not q:
+            continue
+        lines.append(f"Q: {q}")
+        if sql:
+            lines.append(f"SQL: {sql}")
+    if not lines:
+        return ""
+    return (
+        "Earlier in this conversation (most recent last):\n"
+        + "\n".join(lines)
+        + "\n\nThe next question may be a follow-up that refines the previous "
+        "one (e.g. 'only critical', 'group by material', 'sort descending'). "
+        "Resolve it against that context.\n\n"
+    )
+
+
+def generate_sql(
+    question: str,
+    catalog: dict[str, list[str]] | None = None,
+    history: list[dict[str, Any]] | None = None,
+) -> str:
+    """Turn a question (with optional prior turns) into a read-only SQL string."""
     cleaned = guard_question(question)
-    raw = _ollama_chat(_SQL_SYSTEM, cleaned)
+    user = _history_context(history) + f"Question: {cleaned}"
+    raw = _llm_chat(_SQL_SYSTEM, user)
     sql = _strip_sql(raw)
     if not sql.lower().startswith(("select", "with")):
         raise AskError("The model did not produce a SELECT query. Try rephrasing.")
     return sql
 
 
-def summarize(question: str, rows: list[dict[str, Any]]) -> str:
-    """One-line natural-language answer from rows. Never raises."""
+def summarize(question: str, rows: list[dict[str, Any]], sql: str | None = None) -> str:
+    """Natural-language answer composed by the model from the rows. Never raises."""
     row_count = len(rows)
+    try:
+        sample = rows[:30]
+        user = (
+            f"Question: {question}\n"
+            f"SQL: {sql or '(not provided)'}\n"
+            f"Row count: {row_count}\n"
+            f"Result rows (JSON, up to 30 shown): {json.dumps(sample, default=str)}"
+        )
+        answer = _llm_chat(_ANSWER_SYSTEM, user).strip()
+        if answer:
+            return answer
+    except AskError:
+        pass
+    # Deterministic fallback if the model is unavailable or returns nothing.
     if row_count == 0:
         return "No rows matched your question."
-    try:
-        sample = rows[:20]
-        user = f"Question: {question}\nResult rows (JSON): {json.dumps(sample, default=str)}"
-        answer = _ollama_chat(_ANSWER_SYSTEM, user).strip()
-        return answer or f"{row_count} row(s) returned."
-    except AskError:
-        return f"{row_count} row(s) returned."
+    return f"{row_count} row(s) returned."

@@ -15,6 +15,10 @@ from typing import Any
 import duckdb
 import pandas as pd
 import sqlglot
+from dotenv import load_dotenv
+
+# Load .env (e.g. OPENROUTER_API_KEY) before anything reads os.environ.
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
@@ -22,10 +26,11 @@ from pydantic import BaseModel, Field
 from sqlglot import exp
 
 from backend.agents.ask_agent import AskError, generate_sql, summarize
-from backend.agents.ollama_control import OllamaControlError, auto_detect, find_ollama, start_ollama
+from backend.agents.llm import get_model, set_model
+from backend.agents.llm import status as llm_status
 from backend.agents.rule_generator import generate_rules
 from backend.agents.rule_quality import check_rules
-from backend.agents.spec_extractor import VagueRuleError, build_rule, get_model, ollama_status, set_model
+from backend.agents.spec_extractor import VagueRuleError, build_rule
 from backend.datasource import DatabricksRestDataSource, DataSourceError, DuckDBDataSource
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,16 +91,18 @@ class NaturalLanguageRuleRequest(BaseModel):
     rule_text: str
 
 
+class AskTurn(BaseModel):
+    question: str = ""
+    sql: str = ""
+
+
 class AskRequest(BaseModel):
     question: str
+    history: list[AskTurn] = Field(default_factory=list)
 
 
 class ModelRequest(BaseModel):
     model: str
-
-
-class StartOllamaRequest(BaseModel):
-    models_path: str | None = None
 
 
 last_report: dict[str, Any] = {
@@ -900,71 +907,33 @@ def catalog() -> dict[str, Any]:
 
 
 @app.get("/llm-status")
-def llm_status() -> dict[str, Any]:
-    """Whether the local Ollama model is reachable (UI badge + diagnostics)."""
-    return ollama_status()
+def llm_status_endpoint() -> dict[str, Any]:
+    """Whether the OpenRouter model is configured (UI badge + diagnostics)."""
+    return llm_status()
 
 
-@app.post("/ollama/auto-detect")
-def ollama_auto_detect() -> dict[str, Any]:
-    """Auto-detect Ollama: find binary + models, start if needed, pick a model.
-
-    The user enters nothing — the UI calls this on load.
-    """
-    return auto_detect(start=True)
-
-
-@app.get("/ollama/models")
-def ollama_models() -> dict[str, Any]:
-    """List models already installed on this machine and the active one."""
-    status = ollama_status()
-    return {
-        "available": status.get("available", False),
-        "active_model": get_model(),
-        "installed_models": status.get("installed_models", []),
-        "host": status.get("host"),
-        "executable": find_ollama(),
-        "reason": status.get("reason"),
-    }
-
-
-@app.post("/ollama/model")
-def ollama_set_model(request: ModelRequest) -> dict[str, Any]:
-    """Switch the active model to any installed model (no restart needed)."""
+@app.post("/llm/model")
+def llm_set_model(request: ModelRequest) -> dict[str, Any]:
+    """Switch the active OpenRouter model (no restart needed)."""
     try:
         active = set_model(request.model)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    status = ollama_status()
-    installed = status.get("installed_models", [])
-    if status.get("available") and installed and active not in installed:
-        # Not fatal: the model may still be pullable, but warn the user.
-        return {"active_model": active, "warning": f"'{active}' is not in installed models: {installed}"}
     return {"active_model": active}
-
-
-@app.post("/ollama/start")
-def ollama_start(request: StartOllamaRequest) -> dict[str, Any]:
-    """Start the local Ollama server, optionally from a custom models folder."""
-    try:
-        result = start_ollama(request.models_path)
-    except OllamaControlError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    result["status"] = ollama_status()
-    return result
 
 
 @app.post("/ask")
 def ask(request: AskRequest) -> dict[str, Any]:
     """Ask Anything: natural-language, read-only Q&A over routing/BOM data.
 
-    Local Ollama writes a SELECT, the strong read-only gate validates it, the
-    DataSource runs it, and the model phrases a one-line answer. Read-only end to
-    end — no mutation path exists.
+    The OpenRouter model writes a SELECT, the strong read-only gate validates it,
+    the DataSource runs it, and the model phrases a one-line answer. Read-only end
+    to end — no mutation path exists.
     """
     ensure_data_loaded()
+    history = [turn.model_dump() for turn in request.history]
     try:
-        raw_sql = generate_sql(request.question, catalog_columns())
+        raw_sql = generate_sql(request.question, catalog_columns(), history)
     except AskError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
@@ -983,13 +952,13 @@ def ask(request: AskRequest) -> dict[str, Any]:
     columns = list(rows[0].keys()) if rows else []
     return {
         "question": request.question,
-        "answer": summarize(request.question, rows),
+        "answer": summarize(request.question, rows, raw_sql.strip()),
         "sql": raw_sql.strip(),
         "columns": columns,
         "rows": rows,
         "row_count": len(rows),
-        "source": "ollama",
-        "model": ollama_status().get("model"),
+        "source": "openrouter",
+        "model": llm_status().get("model"),
     }
 
 

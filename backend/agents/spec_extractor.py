@@ -1,24 +1,24 @@
 """Natural-language -> structured rule spec.
 
-Primary path: a local **Ollama** model (free, offline, no data leaves the
-machine) proposes a structured spec. The model never writes SQL — it only fills
-a small JSON spec, which the deterministic compiler validates against the live
-catalog. A hallucinated column is rejected before any SQL exists.
+Primary path: an **OpenRouter** model (free tier, e.g. ``nex-agi/nex-n2-pro:free``)
+proposes a structured spec. The model never writes SQL — it only fills a small
+JSON spec, which the deterministic compiler validates against the live catalog.
+A hallucinated column is rejected before any SQL exists.
 
-Fallback path: if Ollama is not installed / not running / returns junk, a
+Fallback path: if OpenRouter is not configured / unreachable / returns junk, a
 keyword extractor produces the spec instead, so the app is always executable
 with zero external dependencies.
 
 Hard guards (vague / unsafe / unsupported) run BEFORE the model, so behaviour
-is deterministic regardless of whether Ollama is present.
+is deterministic regardless of whether the LLM is present.
 """
 
 from __future__ import annotations
 
 import json
-import os
 from typing import Any
 
+from backend.agents.llm import LLMError, chat, get_model, llm_disabled, set_model, status
 from backend.agents.rule_compiler import CompileError, compile_spec
 
 MUTATION_WORDS = {
@@ -26,30 +26,11 @@ MUTATION_WORDS = {
     "truncate", "merge", "modify", "write back",
 }
 
-OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
-OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "mistral:latest")
-OLLAMA_TIMEOUT = float(os.environ.get("OLLAMA_TIMEOUT", "20"))
 
-# Active model is mutable at runtime so the user can pick any installed model
-# from the UI without restarting the server.
-_RUNTIME: dict[str, str] = {"model": OLLAMA_MODEL}
+def llm_status() -> dict[str, Any]:
+    """Report whether the OpenRouter model is configured (for the UI)."""
+    return status()
 
-
-def get_model() -> str:
-    return _RUNTIME["model"]
-
-
-def set_model(name: str) -> str:
-    cleaned = (name or "").strip()
-    if not cleaned:
-        raise ValueError("Model name is empty.")
-    _RUNTIME["model"] = cleaned
-    return cleaned
-
-
-def _ollama_disabled() -> bool:
-    # Read at call time so tests / runtime config can toggle it.
-    return os.environ.get("OLLAMA_DISABLED", "").strip().lower() in {"1", "true", "yes"}
 
 # Curated, business-relevant SAP fields the model may choose from. Keeps the
 # prompt small and grounds the model; the compiler still validates against the
@@ -83,21 +64,6 @@ class VagueRuleError(ValueError):
     """Text is too vague / unsafe / unsupported to build a rule."""
 
 
-def ollama_status() -> dict[str, Any]:
-    """Report whether the local Ollama model is reachable (for the UI)."""
-    if _ollama_disabled():
-        return {"available": False, "reason": "disabled via OLLAMA_DISABLED", "model": get_model()}
-    try:
-        import httpx
-
-        response = httpx.get(f"{OLLAMA_HOST}/api/tags", timeout=2.0)
-        response.raise_for_status()
-        models = [m.get("name", "") for m in response.json().get("models", [])]
-        return {"available": True, "model": get_model(), "installed_models": models, "host": OLLAMA_HOST}
-    except Exception as exc:  # noqa: BLE001 - status probe must never raise
-        return {"available": False, "reason": str(exc), "model": get_model(), "host": OLLAMA_HOST}
-
-
 def _guard(text: str) -> str:
     cleaned = text.strip()
     lowered = cleaned.lower()
@@ -120,29 +86,20 @@ def _has(text: str, *terms: str) -> bool:
     return any(term in text for term in terms)
 
 
-def _ollama_spec(text: str) -> dict[str, Any] | None:
-    if _ollama_disabled():
+def _llm_spec(text: str) -> dict[str, Any] | None:
+    if llm_disabled():
         return None
     try:
-        import httpx
-
         field_list = "\n".join(f"- {h['field']} ({h['table']}): {h['means']}" for h in FIELD_HINTS)
-        payload = {
-            "model": get_model(),
-            "format": "json",
-            "stream": False,
-            "options": {"temperature": 0},
-            "messages": [
-                {"role": "system", "content": _SYSTEM_PROMPT + "\n\nField list:\n" + field_list},
-                {"role": "user", "content": text},
-            ],
-        }
-        response = httpx.post(f"{OLLAMA_HOST}/api/chat", json=payload, timeout=OLLAMA_TIMEOUT)
-        response.raise_for_status()
-        content = response.json().get("message", {}).get("content", "")
+        content = chat(
+            _SYSTEM_PROMPT + "\n\nField list:\n" + field_list,
+            text,
+            as_json=True,
+        )
         spec = json.loads(content)
         return spec if isinstance(spec, dict) else None
-    except Exception:  # noqa: BLE001 - any failure falls back to keywords
+    except (LLMError, json.JSONDecodeError, ValueError):
+        # Any failure falls back to the deterministic keyword path.
         return None
 
 
@@ -186,12 +143,12 @@ def build_rule(rule_text: str, catalog: dict[str, list[str]]) -> tuple[dict[str,
     lowered = _guard(rule_text)
     intent = rule_text.strip()
 
-    # 1) Try the local LLM. Override intent so rule ids stay stable + readable.
-    spec = _ollama_spec(rule_text)
+    # 1) Try the OpenRouter LLM. Override intent so rule ids stay stable + readable.
+    spec = _llm_spec(rule_text)
     if spec is not None:
         spec["intent"] = intent
         try:
-            return compile_spec(spec, catalog), {"source": "ollama", "model": get_model(), "spec": spec}
+            return compile_spec(spec, catalog), {"source": "openrouter", "model": get_model(), "spec": spec}
         except CompileError:
             pass  # bad/hallucinated spec -> fall through to keywords
 
