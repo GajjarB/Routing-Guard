@@ -329,6 +329,37 @@ def test_ask_forwards_history_to_generate_sql(client, monkeypatch):
     assert captured["history"] == [{"question": "list issues", "sql": "SELECT 1"}]
 
 
+def test_strip_sql_handles_think_prose_and_fences():
+    from backend.agents.ask_agent import _strip_sql
+
+    # <think> reasoning block then a fenced query.
+    raw = "<think>let me work it out</think>\n```sql\nSELECT 1 AS n FROM routing LIMIT 5;\n```"
+    assert _strip_sql(raw).lower().startswith("select 1 as n from routing")
+
+    # Prose preamble with no fences.
+    raw2 = "Sure, here is the query you asked for:\nSELECT COUNT(*) FROM bom LIMIT 10"
+    assert _strip_sql(raw2).lower().startswith("select count(*) from bom")
+
+    # Only the first statement is kept.
+    raw3 = "WITH x AS (SELECT 1) SELECT * FROM x LIMIT 1; DROP TABLE routing;"
+    cleaned = _strip_sql(raw3)
+    assert "drop" not in cleaned.lower()
+
+
+def test_validate_query_caps_oversized_limit(client):
+    safe = main.validate_query("SELECT Material_MAPL_MATNR FROM routing LIMIT 100000")
+    # The model's huge limit must be bounded by an outer cap.
+    assert "ask_scope" in safe
+    assert "LIMIT 200" in safe.upper()
+
+
+def test_validate_query_keeps_reasonable_limit(client):
+    safe = main.validate_query("SELECT Material_MAPL_MATNR FROM routing LIMIT 5")
+    # A small explicit limit is left untouched (no wrapper added).
+    assert "ask_scope" not in safe
+    assert safe.upper().rstrip().endswith("LIMIT 5")
+
+
 def test_validate_query_blocks_mutation(client):
     with pytest.raises(HTTPException):
         main.validate_query("DELETE FROM routing WHERE 1=1")
