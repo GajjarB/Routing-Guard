@@ -107,7 +107,14 @@ def _slug(text: str) -> str:
 
 
 def _digest(spec: dict[str, Any]) -> str:
-    key = f"{spec.get('table')}|{spec.get('field')}|{spec.get('operator')}|{spec.get('value')}|{spec.get('group_field')}"
+    # Include the intent so two different ideas that happen to share a spec (or
+    # the same first 8 slug words) never collide onto one rule id. Identical text
+    # still maps to a stable id, so re-submitting updates that rule (version++).
+    intent = str(spec.get("intent") or "").strip().lower()
+    key = (
+        f"{spec.get('table')}|{spec.get('field')}|{spec.get('operator')}|"
+        f"{spec.get('value')}|{spec.get('group_field')}|{intent}"
+    )
     return hashlib.sha1(key.encode("utf-8")).hexdigest()[:8].upper()
 
 

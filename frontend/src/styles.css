@@ -451,6 +451,33 @@ button:hover:not(:disabled),
   background: #eef8f6;
 }
 
+.ghostBtn.danger {
+  color: #b91c1c;
+}
+
+.ghostBtn.danger:hover:not(:disabled) {
+  color: #991b1b;
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+.rowActions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.muted {
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.fieldHint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #64748b;
+}
+
 /* --- Ask Anything: chat UI ------------------------------------------------ */
 
 .askChat {
@@ -753,6 +780,49 @@ button:hover:not(:disabled),
 @keyframes askBlink {
   0%, 80%, 100% { opacity: 0.3; transform: translateY(0); }
   40% { opacity: 1; transform: translateY(-3px); }
+}
+
+.stageChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #0f766e;
+  background: #eef8f6;
+  border: 1px solid #bfe0db;
+  border-radius: 999px;
+  width: fit-content;
+}
+
+.stageDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #0f766e;
+  animation: stagePulse 1s infinite ease-in-out;
+}
+
+@keyframes stagePulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1); }
+}
+
+.caret {
+  display: inline-block;
+  width: 7px;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: #0f766e;
+  animation: caretBlink 1s steps(2, start) infinite;
+}
+
+@keyframes caretBlink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
 }
 
 .askComposer {

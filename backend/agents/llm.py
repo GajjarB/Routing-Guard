@@ -2,7 +2,7 @@
 
 Replaces the previous local Ollama integration. Talks to OpenRouter's
 OpenAI-compatible Chat Completions API using a free model by default
-(``nex-agi/nex-n2-pro:free``).
+(``nvidia/nemotron-3-ultra-550b-a55b:free``).
 
 The API key is read from the environment (``OPENROUTER_API_KEY``) so it never
 lives in the repo. When no key is configured — or ``OPENROUTER_DISABLED`` is
@@ -21,7 +21,7 @@ import time
 from typing import Any
 
 OPENROUTER_BASE = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
-OPENROUTER_MODEL = os.environ.get("OPENROUTER_MODEL", "nex-agi/nex-n2-pro:free")
+OPENROUTER_MODEL = os.environ.get("OPENROUTER_MODEL", "nvidia/nemotron-3-ultra-550b-a55b:free")
 OPENROUTER_TIMEOUT = float(os.environ.get("OPENROUTER_TIMEOUT", "60"))
 # Free models can hiccup (429 / 5xx / empty completion). Retry a couple of times
 # with a short backoff before surfacing an error to the user.
@@ -143,6 +143,81 @@ def chat(system: str, user: str, *, as_json: bool = False) -> str:
         f"({last_error}). Check OPENROUTER_API_KEY, the model id '{get_model()}', "
         "and your network connection."
     )
+
+
+def chat_stream(system: str, user: str):
+    """Yield assistant text deltas as they arrive (Server-Sent token streaming).
+
+    Used for the answer phase so the user sees text appear immediately instead of
+    waiting for the whole completion. Single attempt (streaming is not safely
+    retryable); callers fall back to a deterministic summary if nothing streams.
+    """
+    if llm_disabled():
+        raise LLMError(
+            "OpenRouter is not configured. Set OPENROUTER_API_KEY in your .env "
+            "(get a free key at https://openrouter.ai/keys), then try again."
+        )
+    import json as _json
+
+    import httpx
+
+    headers = {
+        "Authorization": f"Bearer {api_key()}",
+        "Content-Type": "application/json",
+        "HTTP-Referer": OPENROUTER_REFERER,
+        "X-Title": OPENROUTER_TITLE,
+    }
+    payload: dict[str, Any] = {
+        "model": get_model(),
+        "temperature": 0,
+        "stream": True,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+    }
+    try:
+        with httpx.stream(
+            "POST",
+            f"{OPENROUTER_BASE}/chat/completions",
+            headers=headers,
+            json=payload,
+            timeout=OPENROUTER_TIMEOUT,
+        ) as response:
+            if response.status_code in (401, 403):
+                raise LLMError(
+                    f"OpenRouter rejected the API key (HTTP {response.status_code})."
+                )
+            if response.status_code == 429:
+                raise LLMError(
+                    f"OpenRouter rate-limited model '{get_model()}' (HTTP 429). "
+                    "Wait a minute or switch to a less-busy free model."
+                )
+            response.raise_for_status()
+            for line in response.iter_lines():
+                if not line:
+                    continue
+                if line.startswith("data:"):
+                    line = line[5:].strip()
+                if not line or line == "[DONE]":
+                    if line == "[DONE]":
+                        break
+                    continue
+                try:
+                    chunk = _json.loads(line)
+                except ValueError:
+                    continue
+                choices = chunk.get("choices") or []
+                if not choices:
+                    continue
+                delta = choices[0].get("delta") or {}
+                piece = delta.get("content") or ""
+                if piece:
+                    yield piece
+    except LLMError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - surface as a clean LLM error
+        raise LLMError(f"OpenRouter streaming failed: {exc}") from exc
 
 
 def status() -> dict[str, Any]:

@@ -1,15 +1,28 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { AlertTriangle, Bot, Check, Copy, Database, Download, FileJson, FileUp, History, ListChecks, MessageSquare, Play, PlusCircle, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Timer, User, UserCheck } from "lucide-react";
+import { AlertTriangle, Bot, Check, Copy, Database, Download, FileJson, FileUp, History, ListChecks, MessageSquare, Play, Power, PlusCircle, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Timer, Trash2, User, UserCheck } from "lucide-react";
 import "./styles.css";
 
 const API = "http://127.0.0.1:8000";
 const SAP_TABLES = ["MAPL", "PLKO", "PLPO", "CRHD", "MAST", "STKO", "STAS", "STPO"];
 
-async function api(path, options) {
+function authHeaders() {
+  // Optional shared secret: only sent if the user set one (backend requires it
+  // only when APP_API_KEY is configured server-side). Demo runs need nothing.
+  let key = "";
+  try {
+    key = localStorage.getItem("appApiKey") || "";
+  } catch {
+    key = "";
+  }
+  return key ? { "X-API-Key": key } : {};
+}
+
+async function api(path, options = {}) {
+  const merged = { ...options, headers: { ...authHeaders(), ...(options.headers || {}) } };
   let res;
   try {
-    res = await fetch(`${API}${path}`, options);
+    res = await fetch(`${API}${path}`, merged);
   } catch {
     throw new Error("Backend is not reachable. Start the app with `npm run dev`, then refresh this page.");
   }
@@ -56,6 +69,52 @@ async function copyText(text) {
   } catch {
     return false;
   }
+}
+
+// POST to the SSE endpoint and dispatch each `data:` event to onEvent.
+// Returns the number of events seen so the caller can fall back if zero.
+async function streamAsk(body, onEvent) {
+  const res = await fetch(`${API}/ask/stream`, {
+    method: "POST",
+    headers: { ...authHeaders(), "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok || !res.body) {
+    const text = await res.text();
+    let detail = text;
+    try {
+      const parsed = JSON.parse(text);
+      detail = parsed?.detail?.message || parsed?.detail || parsed?.message || text;
+    } catch {
+      /* keep raw text */
+    }
+    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let count = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let sep;
+    while ((sep = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, sep);
+      buffer = buffer.slice(sep + 2);
+      const dataLine = block.split("\n").find((l) => l.startsWith("data:"));
+      if (!dataLine) continue;
+      const payload = dataLine.slice(5).trim();
+      if (!payload) continue;
+      try {
+        onEvent(JSON.parse(payload));
+        count += 1;
+      } catch {
+        /* ignore malformed chunk */
+      }
+    }
+  }
+  return count;
 }
 
 function Stat({ label, value, tone }) {
@@ -209,7 +268,7 @@ function App() {
         {tab === "rules" && <Rules rules={rules} />}
         {tab === "create" && <CreateRule onCreated={load} />}
         {tab === "ask" && <AskAnything />}
-        {tab === "governance" && <Governance governance={governance} />}
+        {tab === "governance" && <Governance governance={governance} onChange={load} />}
         {tab === "results" && <Results issues={issues} />}
       </div>
     </main>
@@ -282,8 +341,10 @@ function Dashboard({ summary, report, rules, governance }) {
 
 function CreateRule({ onCreated }) {
   const [ruleText, setRuleText] = useState("Find routing operations where final inspection has zero employees or zero time");
+  const [author, setAuthor] = useState("business_user");
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [approving, setApproving] = useState(false);
   const [localError, setLocalError] = useState("");
 
   const createRule = async () => {
@@ -294,7 +355,7 @@ function CreateRule({ onCreated }) {
       const payload = await api("/generate-rule-from-text", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rule_text: ruleText }),
+        body: JSON.stringify({ rule_text: ruleText, author: author.trim() || "business_user" }),
       });
       setResult(payload);
       await onCreated();
@@ -302,6 +363,21 @@ function CreateRule({ onCreated }) {
       setLocalError(e.message);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const approveRule = async () => {
+    if (!result?.rule_id) return;
+    setApproving(true);
+    setLocalError("");
+    try {
+      await api(`/rules/${result.rule_id}/activate`, { method: "POST" });
+      setResult((prev) => ({ ...prev, status: "active" }));
+      await onCreated();
+    } catch (e) {
+      setLocalError(e.message);
+    } finally {
+      setApproving(false);
     }
   };
 
@@ -319,12 +395,30 @@ function CreateRule({ onCreated }) {
           onChange={(event) => setRuleText(event.target.value)}
           rows={7}
         />
+        <label className="fieldLabel" htmlFor="ruleAuthor">Author</label>
+        <input
+          id="ruleAuthor"
+          type="text"
+          value={author}
+          onChange={(event) => setAuthor(event.target.value)}
+          placeholder="your name / team"
+        />
         <div className="formActions">
           <button className="primary" onClick={createRule} disabled={busy || !ruleText.trim()}>
             <PlusCircle size={18} /> {busy ? "Generating" : "Generate Rule"}
           </button>
-          {result?.saved && <span className="saveStatus">Saved as active rule</span>}
+          {result?.saved && (
+            <span className="saveStatus">
+              Saved as {result.status === "active" ? "active" : "draft"} rule (v{result.version})
+            </span>
+          )}
+          {result?.status === "draft" && (
+            <button onClick={approveRule} disabled={approving}>
+              <ShieldCheck size={16} /> {approving ? "Approving…" : "Approve & activate"}
+            </button>
+          )}
         </div>
+        <p className="fieldHint">New rules are saved as <strong>drafts</strong> and only run after you approve them.</p>
         {localError && <div className="error">{localError}</div>}
       </div>
 
@@ -438,14 +532,28 @@ function ChatMessage({ message }) {
   const rows = message.rows || [];
   const stamp = message.ts || Date.now();
   const hasData = !isUser && !message.error && message.sql;
+  const streaming = !!message.streaming;
+  const showThinking = streaming && !message.text;
   return (
     <div className={`msg ${isUser ? "user" : "bot"}`}>
       <div className={`avatar ${isUser ? "user" : "bot"}`}>
         {isUser ? <User size={17} /> : <Bot size={17} />}
       </div>
       <div className="msgBody">
+        {!isUser && streaming && message.stage && (
+          <div className="stageChip">
+            <span className="stageDot" /> {message.stage}…
+          </div>
+        )}
         <div className={`bubble ${message.error ? "error" : ""}`}>
-          <div className="bubbleText">{message.error || message.text}</div>
+          {showThinking ? (
+            <div className="thinking"><span></span><span></span><span></span></div>
+          ) : (
+            <div className="bubbleText">
+              {message.error || message.text}
+              {streaming && message.text ? <span className="caret" /> : null}
+            </div>
+          )}
         </div>
         {hasData && (
           <div className="msgActions">
@@ -551,6 +659,9 @@ function AskAnything() {
     el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
   };
 
+  const patch = (id, fields) =>
+    setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, ...fields } : m)));
+
   const send = async (text) => {
     const trimmed = (text ?? question).trim();
     if (!trimmed || busy) return;
@@ -561,29 +672,65 @@ function AskAnything() {
       .filter((m) => m.role === "assistant" && m.sql)
       .map((m) => ({ question: m.question, sql: m.sql }));
     setMessages((prev) => [...prev, { id: ++askMessageId, role: "user", text: trimmed }]);
+
+    const botId = ++askMessageId;
+    setMessages((prev) => [
+      ...prev,
+      { id: botId, role: "assistant", question: trimmed, text: "", columns: [], rows: [], streaming: true, stage: "Reading your question", ts: Date.now() },
+    ]);
     setBusy(true);
+
+    const onEvent = (evt) => {
+      switch (evt.type) {
+        case "stage":
+          patch(botId, { stage: evt.label });
+          break;
+        case "sql":
+          patch(botId, { sql: evt.sql });
+          break;
+        case "rows":
+          patch(botId, { columns: evt.columns || [], rows: evt.rows || [], rowCount: evt.row_count });
+          break;
+        case "answer_delta":
+          setMessages((prev) => prev.map((m) => (m.id === botId ? { ...m, text: (m.text || "") + evt.text } : m)));
+          break;
+        case "result":
+          patch(botId, { text: evt.answer, sql: evt.sql, columns: evt.columns || [], rows: evt.rows || [], rowCount: evt.row_count, streaming: false, stage: null });
+          break;
+        case "error":
+          patch(botId, { error: evt.message, generatedSql: evt.generated_sql, streaming: false, stage: null });
+          break;
+        case "done":
+          patch(botId, { streaming: false, stage: null });
+          break;
+        default:
+          break;
+      }
+    };
+
     try {
-      const payload = await api("/ask", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: trimmed, history }),
-      });
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: ++askMessageId,
-          role: "assistant",
-          question: trimmed,
+      const seen = await streamAsk({ question: trimmed, history }, onEvent);
+      if (!seen) throw new Error("no stream");
+    } catch (streamErr) {
+      // Fallback to the non-streaming endpoint if streaming is unavailable.
+      try {
+        const payload = await api("/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question: trimmed, history }),
+        });
+        patch(botId, {
           text: payload.answer,
           sql: payload.sql,
           columns: payload.columns || [],
           rows: payload.rows || [],
           rowCount: payload.row_count,
-          ts: Date.now(),
-        },
-      ]);
-    } catch (e) {
-      setMessages((prev) => [...prev, { id: ++askMessageId, role: "assistant", error: e.message }]);
+          streaming: false,
+          stage: null,
+        });
+      } catch (e) {
+        patch(botId, { error: e.message, streaming: false, stage: null });
+      }
     } finally {
       setBusy(false);
       if (inputRef.current) inputRef.current.focus();
@@ -630,7 +777,7 @@ function AskAnything() {
           value={modelDraft}
           onChange={(e) => setModelDraft(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && applyModel()}
-          placeholder="e.g. nex-agi/nex-n2-pro:free"
+          placeholder="e.g. nvidia/nemotron-3-ultra-550b-a55b:free"
           spellCheck={false}
         />
         <button
@@ -666,16 +813,6 @@ function AskAnything() {
         ) : (
           messages.map((message) => <ChatMessage key={message.id} message={message} />)
         )}
-        {busy && (
-          <div className="msg bot">
-            <div className="avatar bot"><Bot size={17} /></div>
-            <div className="msgBody">
-              <div className="bubble">
-                <div className="thinking"><span></span><span></span><span></span></div>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
 
       <div className="askComposer">
@@ -696,9 +833,27 @@ function AskAnything() {
   );
 }
 
-function Governance({ governance }) {
+function Governance({ governance, onChange }) {
   const rules = governance?.rules || [];
   const warnings = governance?.quality?.warnings || [];
+  const [busyId, setBusyId] = useState("");
+  const [actionError, setActionError] = useState("");
+
+  const act = async (ruleId, path, options) => {
+    setBusyId(ruleId);
+    setActionError("");
+    try {
+      await api(`/rules/${ruleId}${path}`, options);
+      if (onChange) await onChange();
+    } catch (e) {
+      setActionError(e.message);
+    } finally {
+      setBusyId("");
+    }
+  };
+
+  const isEditable = (rule) => rule.created_by === "nl_rule_agent";
+
   return (
     <section>
       <div className="panel">
@@ -716,6 +871,7 @@ function Governance({ governance }) {
       </div>
       <div className="panel">
         <h2>Rule history</h2>
+        {actionError && <div className="error">{actionError}</div>}
         <div className="tableWrap">
           <table>
             <thead>
@@ -723,14 +879,14 @@ function Governance({ governance }) {
                 <th>Rule</th>
                 <th>Version</th>
                 <th>Origin</th>
+                <th>Author</th>
                 <th>Status</th>
                 <th>Created</th>
                 <th>Last run</th>
                 <th>Last issues</th>
-                <th>Confidence</th>
-                <th>Risk</th>
                 <th>Source fields</th>
                 <th>Warnings</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -739,14 +895,33 @@ function Governance({ governance }) {
                   <td>{rule.rule_name}</td>
                   <td>{rule.version}</td>
                   <td>{rule.created_by === "nl_rule_agent" ? "natural language" : rule.generated ? "deterministic" : "built-in"}</td>
-                  <td>{rule.status}</td>
+                  <td>{rule.author || "—"}</td>
+                  <td><span className={`badge ${rule.status === "active" ? "ok" : "warning"}`}>{rule.status}</span></td>
                   <td>{rule.created_at}</td>
                   <td>{rule.last_run_at || "-"}</td>
                   <td>{rule.last_issue_count}</td>
-                  <td>{rule.confidence}</td>
-                  <td>{rule.automation_risk}</td>
                   <td>{(rule.source_fields || []).join(", ")}</td>
                   <td>{(rule.quality_warnings || []).map((w) => w.type).join(", ")}</td>
+                  <td>
+                    {isEditable(rule) ? (
+                      <div className="rowActions">
+                        {rule.status !== "active" ? (
+                          <button type="button" className="ghostBtn" disabled={busyId === rule.rule_id} onClick={() => act(rule.rule_id, "/activate", { method: "POST" })}>
+                            <Power size={14} /> Activate
+                          </button>
+                        ) : (
+                          <button type="button" className="ghostBtn" disabled={busyId === rule.rule_id} onClick={() => act(rule.rule_id, "/deactivate", { method: "POST" })}>
+                            <Power size={14} /> Deactivate
+                          </button>
+                        )}
+                        <button type="button" className="ghostBtn danger" disabled={busyId === rule.rule_id} onClick={() => act(rule.rule_id, "", { method: "DELETE" })}>
+                          <Trash2 size={14} /> Delete
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="muted">locked</span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
