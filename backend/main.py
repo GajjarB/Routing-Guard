@@ -25,7 +25,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlglot import exp
 
-from backend.agents.ask_agent import AskError, generate_sql, summarize
+from backend.agents.ask_agent import AskError, generate_sql, repair_sql, summarize
 from backend.agents.llm import get_model, set_model
 from backend.agents.llm import status as llm_status
 from backend.agents.rule_generator import generate_rules
@@ -648,8 +648,17 @@ def validate_query(sql: str, limit: int = 200) -> str:
     unknown_cols = sorted({c.name for c in tree.find_all(exp.Column) if c.name not in known_cols and c.name not in aliases})
     if unknown_cols:
         raise HTTPException(status_code=400, detail=f"Unknown columns: {unknown_cols}")
-    if not tree.args.get("limit"):
-        sql = f"SELECT * FROM ({sql}) AS ask_scope LIMIT {limit}"
+    existing_limit = tree.args.get("limit")
+    if existing_limit is None:
+        # No limit at all — bound the result.
+        return f"SELECT * FROM ({sql}) AS ask_scope LIMIT {limit}"
+    # A limit is present but the model may have set it far too high. Cap it.
+    try:
+        requested = int(existing_limit.expression.name)
+    except (AttributeError, ValueError):
+        requested = None
+    if requested is None or requested > limit:
+        return f"SELECT * FROM ({sql}) AS ask_scope LIMIT {limit}"
     return sql
 
 
@@ -931,9 +940,10 @@ def ask(request: AskRequest) -> dict[str, Any]:
     to end — no mutation path exists.
     """
     ensure_data_loaded()
+    catalog = catalog_columns()
     history = [turn.model_dump() for turn in request.history]
     try:
-        raw_sql = generate_sql(request.question, catalog_columns(), history)
+        raw_sql = generate_sql(request.question, catalog, history)
     except AskError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
@@ -947,7 +957,19 @@ def ask(request: AskRequest) -> dict[str, Any]:
     try:
         rows = data_source().rows(safe_sql)
     except DataSourceError as exc:
-        raise HTTPException(status_code=502, detail=f"Data source error: {exc}") from exc
+        # Many failures are model SQL-quality errors (type/binder). Give the model
+        # one chance to repair the query using the real DuckDB error message.
+        try:
+            raw_sql = repair_sql(request.question, raw_sql, str(exc), catalog)
+            safe_sql = validate_query(raw_sql)
+            rows = data_source().rows(safe_sql)
+        except AskError as repair_exc:
+            raise HTTPException(status_code=503, detail=str(repair_exc)) from repair_exc
+        except HTTPException as repair_exc:
+            detail = repair_exc.detail if isinstance(repair_exc.detail, str) else str(repair_exc.detail)
+            raise HTTPException(status_code=400, detail={"message": detail, "generated_sql": raw_sql}) from repair_exc
+        except DataSourceError as repair_exc:
+            raise HTTPException(status_code=502, detail=f"Data source error: {repair_exc}") from repair_exc
 
     columns = list(rows[0].keys()) if rows else []
     return {

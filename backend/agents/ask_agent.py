@@ -33,14 +33,36 @@ bom(
   Component_Quantity_STPO_MENGE, Component_UoM_STPO_MEINS, Component_Scrap__STPO_AUSCH
 )"""
 
-_SQL_SYSTEM = (
+_SQL_RULES = (
     "You are a careful analytics assistant for SAP routing/BOM data in DuckDB. "
     "Given a business question, output ONE read-only DuckDB SQL query and nothing "
     "else. Rules: SELECT only; never INSERT/UPDATE/DELETE/DROP/ALTER/CREATE; use "
-    "only the tables and columns listed; always include a LIMIT (max 200); use "
-    "TRY_CAST when comparing text columns as numbers. Return only the SQL, no "
-    "explanation, no markdown fences.\n\n" + _SCHEMA_HINT
+    "only the tables and columns listed below (match the column names EXACTLY, "
+    "they are case-sensitive); always include a LIMIT (max 200); columns are "
+    "imported from Excel and many numeric fields are stored as text, so use "
+    "TRY_CAST(col AS DOUBLE) whenever you compare, sum, or average a value. "
+    "Return only the SQL: no explanation, no commentary, no <think> blocks, no "
+    "markdown fences."
 )
+
+
+def _build_sql_system(catalog: dict[str, list[str]] | None) -> str:
+    """System prompt grounded on the REAL catalog so any column is answerable.
+
+    Falls back to the compact static hint when no catalog is supplied (tests,
+    direct calls). The strong read-only gate in main is still the trust boundary.
+    """
+    return _SQL_RULES + "\n\n" + _schema_context(catalog)
+
+
+def _schema_context(catalog: dict[str, list[str]] | None) -> str:
+    if not catalog:
+        return _SCHEMA_HINT
+    lines = ["Tables (DuckDB) with their exact, complete column lists:"]
+    for table, columns in catalog.items():
+        cols = ", ".join(columns) if columns else "(no columns)"
+        lines.append(f"{table}(\n  {cols}\n)")
+    return "\n".join(lines)
 
 _ANSWER_SYSTEM = (
     "You are a data analyst answering a business user's question about SAP "
@@ -64,11 +86,24 @@ class AskError(RuntimeError):
 
 
 def _strip_sql(text: str) -> str:
-    cleaned = text.strip()
-    # Remove ```sql ... ``` or ``` ... ``` fences if the model added them.
-    fence = re.match(r"^```(?:sql)?\s*(.*?)\s*```$", cleaned, re.DOTALL | re.IGNORECASE)
+    """Extract a single SELECT/WITH statement from a model reply.
+
+    Free and reasoning models often wrap the answer in <think> blocks, prose, or
+    markdown fences even when told not to. Be liberal: strip reasoning, prefer a
+    fenced block, otherwise grab the first SELECT/WITH and run to the first
+    statement terminator.
+    """
+    cleaned = (text or "").strip()
+    # Drop <think>...</think> reasoning blocks some models emit inline.
+    cleaned = re.sub(r"<think>.*?</think>", " ", cleaned, flags=re.DOTALL | re.IGNORECASE).strip()
+    # Prefer the contents of a ```sql ... ``` (or plain ``` ... ```) fence anywhere.
+    fence = re.search(r"```(?:sql)?\s*(.*?)\s*```", cleaned, re.DOTALL | re.IGNORECASE)
     if fence:
         cleaned = fence.group(1).strip()
+    # If prose precedes the query, start at the first SELECT or WITH keyword.
+    match = re.search(r"\b(select|with)\b", cleaned, re.IGNORECASE)
+    if match:
+        cleaned = cleaned[match.start():]
     # Keep only the first statement.
     cleaned = cleaned.split(";")[0].strip()
     return cleaned
@@ -131,11 +166,44 @@ def generate_sql(
 ) -> str:
     """Turn a question (with optional prior turns) into a read-only SQL string."""
     cleaned = guard_question(question)
+    system = _build_sql_system(catalog)
     user = _history_context(history) + f"Question: {cleaned}"
-    raw = _llm_chat(_SQL_SYSTEM, user)
+    raw = _llm_chat(system, user)
     sql = _strip_sql(raw)
     if not sql.lower().startswith(("select", "with")):
-        raise AskError("The model did not produce a SELECT query. Try rephrasing.")
+        snippet = (raw or "").strip().replace("\n", " ")[:160]
+        raise AskError(
+            "The model did not return a SELECT query. Try rephrasing your "
+            f"question. (model said: {snippet!r})"
+        )
+    return sql
+
+
+def repair_sql(
+    question: str,
+    failed_sql: str,
+    error: str,
+    catalog: dict[str, list[str]] | None = None,
+) -> str:
+    """Ask the model to fix a query that parsed but failed at execution.
+
+    DuckDB binder/type errors (e.g. ``trim(BIGINT)``, bad casts) are common from
+    free models. One repair round, with the real error fed back, recovers most of
+    them. Returns a new SELECT string; raises AskError if it still isn't a query.
+    """
+    system = _build_sql_system(catalog)
+    user = (
+        f"Question: {question}\n\n"
+        f"This query failed to run:\n{failed_sql}\n\n"
+        f"DuckDB error:\n{error}\n\n"
+        "Return a corrected read-only SELECT query that fixes the error. Remember "
+        "many columns are text, so wrap numeric comparisons in TRY_CAST(col AS "
+        "DOUBLE). Return only the SQL."
+    )
+    raw = _llm_chat(system, user)
+    sql = _strip_sql(raw)
+    if not sql.lower().startswith(("select", "with")):
+        raise AskError("Could not repair the query. Try rephrasing your question.")
     return sql
 
 

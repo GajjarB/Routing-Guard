@@ -2,7 +2,7 @@
 
 Replaces the previous local Ollama integration. Talks to OpenRouter's
 OpenAI-compatible Chat Completions API using a free model by default
-(``nvidia/nemotron-3-ultra-550b-a55b:free``).
+(``nex-agi/nex-n2-pro:free``).
 
 The API key is read from the environment (``OPENROUTER_API_KEY``) so it never
 lives in the repo. When no key is configured — or ``OPENROUTER_DISABLED`` is
@@ -21,7 +21,7 @@ import time
 from typing import Any
 
 OPENROUTER_BASE = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
-OPENROUTER_MODEL = os.environ.get("OPENROUTER_MODEL", "nvidia/nemotron-3-ultra-550b-a55b:free")
+OPENROUTER_MODEL = os.environ.get("OPENROUTER_MODEL", "nex-agi/nex-n2-pro:free")
 OPENROUTER_TIMEOUT = float(os.environ.get("OPENROUTER_TIMEOUT", "60"))
 # Free models can hiccup (429 / 5xx / empty completion). Retry a couple of times
 # with a short backoff before surfacing an error to the user.
@@ -121,9 +121,15 @@ def chat(system: str, user: str, *, as_json: bool = False) -> str:
             response.raise_for_status()
             data = response.json()
             choices = data.get("choices") or []
-            content = choices[0].get("message", {}).get("content", "") if choices else ""
+            message = choices[0].get("message", {}) if choices else {}
+            content = (message.get("content") or "").strip()
             if content:
                 return content
+            # Reasoning models occasionally stream the whole answer into
+            # `reasoning` and leave `content` empty. Use it rather than failing.
+            reasoning = (message.get("reasoning") or "").strip()
+            if reasoning:
+                return reasoning
             last_error = f"empty completion ({data.get('error') or 'no choices'})"
         except LLMError:
             raise

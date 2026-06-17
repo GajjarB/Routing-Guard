@@ -630,7 +630,7 @@ function AskAnything() {
           value={modelDraft}
           onChange={(e) => setModelDraft(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && applyModel()}
-          placeholder="e.g. nvidia/nemotron-3-ultra-550b-a55b:free"
+          placeholder="e.g. nex-agi/nex-n2-pro:free"
           spellCheck={false}
         />
         <button
