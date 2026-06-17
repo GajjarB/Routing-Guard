@@ -71,6 +71,23 @@ async function copyText(text) {
   }
 }
 
+// Turn a raw SAP-style column name into a friendly label for non-technical users.
+// "Material_Description_E_MAKT_MAKTX_MAST" -> "Material description".
+// Trailing ALL-CAPS tokens (SAP table/field codes) and stray single letters are
+// dropped; the leading human words are kept. The raw name is still shown on hover.
+function humanizeColumn(name) {
+  if (!name) return name;
+  const parts = String(name).split("_").filter(Boolean);
+  while (parts.length > 1) {
+    const last = parts[parts.length - 1];
+    if (/^[A-Z0-9]{2,}$/.test(last) || /^[A-Za-z]$/.test(last)) parts.pop();
+    else break;
+  }
+  const text = parts.join(" ").trim();
+  if (!text) return name;
+  return text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
+}
+
 // POST to the SSE endpoint and dispatch each `data:` event to onEvent.
 // Returns the number of events seen so the caller can fall back if zero.
 async function streamAsk(body, onEvent) {
@@ -468,7 +485,7 @@ function CreateRule({ onCreated }) {
             <div className="tableWrap">
               <table>
                 <thead>
-                  <tr>{previewColumns.map((column) => <th key={column}>{column}</th>)}</tr>
+                  <tr>{previewColumns.map((column) => <th key={column} title={column}>{humanizeColumn(column)}</th>)}</tr>
                 </thead>
                 <tbody>
                   {previewRows.map((row, index) => (
@@ -494,7 +511,7 @@ function ResultTable({ columns, rows }) {
     <div className="miniTableWrap">
       <table>
         <thead>
-          <tr>{columns.map((c) => <th key={c}>{c}</th>)}</tr>
+          <tr>{columns.map((c) => <th key={c} title={c}>{humanizeColumn(c)}</th>)}</tr>
         </thead>
         <tbody>
           {rows.map((row, index) => (
@@ -507,6 +524,15 @@ function ResultTable({ columns, rows }) {
           )}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+function MetricCard({ label, value }) {
+  return (
+    <div className="metricCard">
+      <span className="metricValue">{String(value ?? "")}</span>
+      <span className="metricLabel" title={label}>{humanizeColumn(label)}</span>
     </div>
   );
 }
@@ -534,6 +560,8 @@ function ChatMessage({ message }) {
   const hasData = !isUser && !message.error && message.sql;
   const streaming = !!message.streaming;
   const showThinking = streaming && !message.text;
+  // A single value (one row, one column) — e.g. a count — reads better as a card.
+  const isMetric = hasData && columns.length === 1 && rows.length === 1;
   return (
     <div className={`msg ${isUser ? "user" : "bot"}`}>
       <div className={`avatar ${isUser ? "user" : "bot"}`}>
@@ -555,7 +583,21 @@ function ChatMessage({ message }) {
             </div>
           )}
         </div>
-        {hasData && (
+        {hasData && !streaming && (
+          <div className="answerCaption">
+            Based on your routing &amp; BOM data — {message.rowCount ?? rows.length} record(s) found.
+          </div>
+        )}
+        {hasData && !streaming && columns.length > 0 && (
+          isMetric ? (
+            <MetricCard label={columns[0]} value={rows[0][columns[0]]} />
+          ) : (
+            <div className="resultBlock">
+              <ResultTable columns={columns} rows={rows} />
+            </div>
+          )
+        )}
+        {hasData && !streaming && (
           <div className="msgActions">
             <CopyButton text={message.text} label="Copy answer" />
             {columns.length > 0 && (
@@ -584,14 +626,13 @@ function ChatMessage({ message }) {
             )}
           </div>
         )}
-        {hasData && (
+        {hasData && !streaming && message.sql && (
           <details className="msgDetails">
-            <summary>Show SQL &amp; data ({message.rowCount ?? rows.length} rows)</summary>
+            <summary>Show the query (for analysts)</summary>
             <div className="sqlBlock">
               <pre>{message.sql}</pre>
               <div className="sqlBlockActions"><CopyButton text={message.sql} label="Copy SQL" /></div>
             </div>
-            <ResultTable columns={columns} rows={rows} />
           </details>
         )}
       </div>
@@ -800,7 +841,8 @@ function AskAnything() {
           <div className="askEmpty">
             <div className="avatar bot"><Bot size={22} /></div>
             <h3>Ask anything about your routing &amp; BOM data</h3>
-            <p>Plain English in, a clear answer out. The model writes a read-only query, it is safety-checked and run on your data, then explains the result. Ask follow-ups to refine (e.g. “only critical”, “group by material”) and download any result as CSV or JSON.</p>
+            <p>Ask in plain English — no codes or SQL needed. You get a clear answer plus the matching records, which you can download as CSV or JSON. Ask follow-ups to refine (e.g. “only critical”, “group by material”).</p>
+            <p className="askHintLine">Tip: try “How many …”, “List materials where …”, or “Which … are missing …”.</p>
             {!llm?.available && (
               <div className="error">Needs an OpenRouter API key — get a free one at <code>openrouter.ai/keys</code> and set <code>OPENROUTER_API_KEY</code> in your <code>.env</code>.</div>
             )}

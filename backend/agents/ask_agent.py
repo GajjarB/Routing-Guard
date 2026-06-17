@@ -131,11 +131,15 @@ _ANSWER_SYSTEM = (
     "routing/BOM data. You are given the question, the SQL that ran, and the "
     "result rows as JSON. Write a clear, helpful answer in plain English.\n"
     "Guidelines:\n"
-    "- Lead with the direct answer to the question (the key number or finding).\n"
-    "- Add brief, useful context: call out notable values, materials, or "
-    "patterns visible in the rows.\n"
-    "- If several rows matched, you may summarise them (e.g. ranges, the top "
-    "few) instead of listing everything — the full table is shown separately.\n"
+    "- ALWAYS answer in at least one complete sentence. Never reply with just a "
+    "number or a bare row count like '2 rows returned'.\n"
+    "- Lead with the direct answer to the question (the key number or finding), "
+    "stated in words (e.g. 'Two materials have ...').\n"
+    "- For a small result (about 20 rows or fewer), name the key values — the "
+    "actual materials, components, or numbers from the rows.\n"
+    "- Add brief, useful context: notable values or patterns visible in the rows.\n"
+    "- Do NOT mention SQL, queries, CTEs, column codes, or table names. Use plain "
+    "business words a non-technical user understands.\n"
     "- Use ONLY values present in the rows. Never invent numbers or facts.\n"
     "- If no rows matched, say so plainly and suggest what that means.\n"
     "- Keep it concise: 1-4 short sentences or a few bullet lines. Plain text "
@@ -280,9 +284,22 @@ def _answer_prompt(question: str, rows: list[dict[str, Any]], sql: str | None) -
 
 
 def _fallback_answer(rows: list[dict[str, Any]]) -> str:
+    """Readable deterministic answer used only when the model gives nothing."""
     if not rows:
-        return "No rows matched your question."
-    return f"{len(rows)} row(s) returned."
+        return "No matching records were found for your question."
+    count = len(rows)
+    columns = list(rows[0].keys())
+    # Single value (one row, one column) — e.g. a COUNT/AVG. State it directly.
+    if count == 1 and len(columns) == 1:
+        value = rows[0][columns[0]]
+        return f"The answer is {value}."
+    # Small result — name the first-column values so the user sees specifics.
+    if count <= 10:
+        first = columns[0]
+        values = [str(row.get(first, "")) for row in rows if str(row.get(first, ""))]
+        if values:
+            return f"Found {count} matching result(s): {', '.join(values)}."
+    return f"Found {count} matching result(s). See the table below for details."
 
 
 def summarize(question: str, rows: list[dict[str, Any]], sql: str | None = None) -> str:
@@ -315,4 +332,7 @@ def summarize_stream(question: str, rows: list[dict[str, Any]], sql: str | None 
     except LLMError:
         streamed_any = False
     if not streamed_any:
-        yield _fallback_answer(rows)
+        # Streaming gave nothing (some models stream empty/reasoning-only). Try a
+        # blocking completion — it has its own reasoning fallback — before landing
+        # on the deterministic summary, so the user still gets a real sentence.
+        yield summarize(question, rows, sql)
