@@ -12,10 +12,11 @@ OpenRouter is unavailable the agent raises a clear, actionable error.
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Any
 
-from backend.agents.llm import LLMError, chat, llm_disabled
+from backend.agents.llm import LLMError, chat, chat_stream, llm_disabled
 from backend.agents.spec_extractor import MUTATION_WORDS
 
 # Compact, business-relevant schema shown to the model. The strong read-only
@@ -63,6 +64,67 @@ def _schema_context(catalog: dict[str, list[str]] | None) -> str:
         cols = ", ".join(columns) if columns else "(no columns)"
         lines.append(f"{table}(\n  {cols}\n)")
     return "\n".join(lines)
+
+
+# Business-relevant columns always offered to the model regardless of the
+# question, so common asks work even when nothing else matches. The full real
+# catalog remains the validation trust boundary in main.
+CORE_COLUMNS: dict[str, list[str]] = {
+    "routing": [
+        "Material_MAPL_MATNR", "Group_PLPO_PLNNR", "Activity_PLPO_VORNR",
+        "Operation_short_text_PLPO_LTXA1", "Object_ID_PLPO_ARBID",
+        "Number_of_employees_PLPO_ANZMA", "Base_Quantity_PLPO_BMSCH",
+        "Standard_Value_PLPO_VGW01", "Standard_Value_PLPO_VGW02",
+        "Standard_Value_PLPO_VGW03", "Plant_MAPL_WERKS",
+    ],
+    "bom": [
+        "Material_MAST_MATNR", "Bill_of_Material_STPO_STLNR", "Component_STPO_IDNRK",
+        "Component_Quantity_STPO_MENGE", "Component_UoM_STPO_MEINS",
+        "Component_Scrap__STPO_AUSCH",
+    ],
+}
+
+# How many columns per table to expose to the model. The old "send all ~917
+# columns" prompt was the main latency/token cost; ranking by relevance keeps the
+# prompt small and the model fast while still covering the asked-about fields.
+_COLUMNS_PER_TABLE = int(os.environ.get("ASK_COLUMNS_PER_TABLE", "60"))
+
+
+def _tokens(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", (text or "").lower()))
+
+
+def select_relevant_columns(
+    question: str,
+    catalog: dict[str, list[str]],
+    history: list[dict[str, Any]] | None = None,
+    per_table: int = _COLUMNS_PER_TABLE,
+) -> dict[str, list[str]]:
+    """Trim the catalog to columns relevant to the question (+ core columns).
+
+    Scores each column by token overlap with the question and recent history,
+    keeps the best ``per_table`` per table, and always includes CORE_COLUMNS.
+    Dramatically shrinks the SQL-generation prompt versus sending every column.
+    """
+    query_tokens = _tokens(question)
+    for turn in history or []:
+        query_tokens |= _tokens(str(turn.get("question", "")))
+
+    trimmed: dict[str, list[str]] = {}
+    for table, columns in catalog.items():
+        column_set = set(columns)
+        kept: list[str] = [c for c in CORE_COLUMNS.get(table, []) if c in column_set]
+        scored = sorted(
+            ((len(query_tokens & _tokens(c)), c) for c in columns),
+            key=lambda pair: (-pair[0], pair[1]),
+        )
+        for score, column in scored:
+            if score <= 0 or len(kept) >= per_table:
+                break
+            if column not in kept:
+                kept.append(column)
+        trimmed[table] = kept[:per_table] if kept else columns[:per_table]
+    return trimmed
 
 _ANSWER_SYSTEM = (
     "You are a data analyst answering a business user's question about SAP "
@@ -207,23 +269,50 @@ def repair_sql(
     return sql
 
 
+def _answer_prompt(question: str, rows: list[dict[str, Any]], sql: str | None) -> str:
+    sample = rows[:30]
+    return (
+        f"Question: {question}\n"
+        f"SQL: {sql or '(not provided)'}\n"
+        f"Row count: {len(rows)}\n"
+        f"Result rows (JSON, up to 30 shown): {json.dumps(sample, default=str)}"
+    )
+
+
+def _fallback_answer(rows: list[dict[str, Any]]) -> str:
+    if not rows:
+        return "No rows matched your question."
+    return f"{len(rows)} row(s) returned."
+
+
 def summarize(question: str, rows: list[dict[str, Any]], sql: str | None = None) -> str:
     """Natural-language answer composed by the model from the rows. Never raises."""
-    row_count = len(rows)
     try:
-        sample = rows[:30]
-        user = (
-            f"Question: {question}\n"
-            f"SQL: {sql or '(not provided)'}\n"
-            f"Row count: {row_count}\n"
-            f"Result rows (JSON, up to 30 shown): {json.dumps(sample, default=str)}"
-        )
-        answer = _llm_chat(_ANSWER_SYSTEM, user).strip()
+        answer = _llm_chat(_ANSWER_SYSTEM, _answer_prompt(question, rows, sql)).strip()
         if answer:
             return answer
     except AskError:
         pass
     # Deterministic fallback if the model is unavailable or returns nothing.
-    if row_count == 0:
-        return "No rows matched your question."
-    return f"{row_count} row(s) returned."
+    return _fallback_answer(rows)
+
+
+def summarize_stream(question: str, rows: list[dict[str, Any]], sql: str | None = None):
+    """Yield answer text deltas. Falls back to a deterministic summary on failure.
+
+    Never raises — if the model is unavailable or streams nothing, yields the
+    deterministic summary so the user always gets an answer.
+    """
+    if llm_disabled():
+        yield _fallback_answer(rows)
+        return
+    streamed_any = False
+    try:
+        for piece in chat_stream(_ANSWER_SYSTEM, _answer_prompt(question, rows, sql)):
+            if piece:
+                streamed_any = True
+                yield piece
+    except LLMError:
+        streamed_any = False
+    if not streamed_any:
+        yield _fallback_answer(rows)

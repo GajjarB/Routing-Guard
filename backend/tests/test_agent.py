@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -16,6 +18,9 @@ def client(tmp_path, monkeypatch):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setenv("OPENROUTER_DISABLED", "1")
     monkeypatch.setenv("DATA_SOURCE", "mock")
+    # Isolate auth + rate-limit state between tests (both are process-global).
+    monkeypatch.delenv("APP_API_KEY", raising=False)
+    main._RATE_BUCKET.clear()
     with TestClient(main.app) as test_client:
         yield test_client
 
@@ -124,14 +129,20 @@ def test_natural_language_rule_is_stored_in_governance(client):
     matches = [rule for rule in governance["rules"] if rule["rule_id"] == created["rule_id"]]
     assert matches
     assert matches[0]["created_by"] == "nl_rule_agent"
-    assert matches[0]["status"] == "active"
+    # New business rules start as drafts and must be approved before they run.
+    assert matches[0]["status"] == "draft"
+    assert created["status"] == "draft"
 
 
-def test_natural_language_rule_appears_in_run_all(client):
+def test_natural_language_rule_appears_in_run_all_after_activation(client):
     created = client.post(
         "/generate-rule-from-text",
         json={"rule_text": "Find routing operations where final inspection has zero employees or zero time"},
     ).json()
+    # Draft does not run until approved.
+    assert created["rule_id"] not in client.post("/run-all").json()["groups"]
+    activated = client.post(f"/rules/{created['rule_id']}/activate")
+    assert activated.status_code == 200
     report = client.post("/run-all").json()
     assert created["rule_id"] in report["groups"]
 
@@ -396,6 +407,49 @@ def test_ask_with_mocked_model_returns_rows(client, monkeypatch):
     assert payload["row_count"] == len(payload["rows"])
 
 
+def test_select_relevant_columns_trims_and_keeps_core(client):
+    from backend.agents.ask_agent import select_relevant_columns
+
+    catalog = main.catalog_columns()
+    trimmed = select_relevant_columns("how many routing operations have zero employees", catalog, [])
+    assert len(trimmed["routing"]) < len(catalog["routing"])
+    assert len(trimmed["routing"]) <= 60
+    assert "Number_of_employees_PLPO_ANZMA" in trimmed["routing"]
+    assert "Material_MAST_MATNR" in trimmed["bom"]
+
+
+def test_ask_stream_emits_stages_and_result(client, monkeypatch):
+    monkeypatch.setattr(
+        main,
+        "generate_sql",
+        lambda question, catalog=None, history=None: "SELECT Material_MAST_MATNR FROM bom WHERE TRY_CAST(Component_Quantity_STPO_MENGE AS DOUBLE) < 0 LIMIT 5",
+    )
+    monkeypatch.setattr(main, "summarize_stream", lambda question, rows, sql=None: iter(["2 ", "components ", "negative."]))
+
+    events = []
+    with client.stream("POST", "/ask/stream", json={"question": "negative components?"}) as response:
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        buffer = ""
+        for chunk in response.iter_text():
+            buffer += chunk
+            while "\n\n" in buffer:
+                block, buffer = buffer.split("\n\n", 1)
+                line = next((l for l in block.split("\n") if l.startswith("data:")), None)
+                if line:
+                    events.append(json.loads(line[5:].strip()))
+
+    types = [e["type"] for e in events]
+    assert types[0] == "stage"
+    assert "sql" in types
+    assert "rows" in types
+    assert types.count("answer_delta") == 3
+    assert types[-1] == "done"
+    result = next(e for e in events if e["type"] == "result")
+    assert result["answer"] == "2 components negative."
+    assert result["row_count"] == len(result["rows"])
+
+
 def test_ask_invalid_sql_from_model_returns_400(client, monkeypatch):
     monkeypatch.setattr(main, "generate_sql", lambda question, catalog=None, history=None: "SELECT made_up_column FROM routing")
     response = client.post("/ask", json={"question": "anything"})
@@ -426,7 +480,7 @@ def test_set_empty_model_rejected(client):
 def test_llm_default_model_is_free_nex(client):
     from backend.agents import llm
 
-    assert llm.OPENROUTER_MODEL == "nex-agi/nex-n2-pro:free"
+    assert llm.OPENROUTER_MODEL == "nvidia/nemotron-3-ultra-550b-a55b:free"
 
 
 def test_chat_raises_when_disabled(monkeypatch):
@@ -436,3 +490,128 @@ def test_chat_raises_when_disabled(monkeypatch):
     monkeypatch.setenv("OPENROUTER_DISABLED", "1")
     with pytest.raises(llm.LLMError):
         llm.chat("system", "user")
+
+
+# --- Rule governance: drafts, approval, versioning, delete -----------------
+
+def _create(client, text, author="business_user"):
+    return client.post("/generate-rule-from-text", json={"rule_text": text, "author": author})
+
+
+def test_new_rule_is_draft_with_author(client):
+    res = _create(client, "Find BOM component quantity that is negative", author="alice").json()
+    assert res["status"] == "draft"
+    assert res["author"] == "alice"
+    assert res["version"] == 1
+
+
+def test_resubmitting_same_rule_bumps_version(client):
+    text = "Find BOM component quantity that is negative"
+    first = _create(client, text).json()
+    second = _create(client, text).json()
+    assert first["rule_id"] == second["rule_id"]
+    assert second["version"] == 2
+
+
+def test_duplicate_sql_from_different_text_is_rejected(client):
+    _create(client, "Find BOM component quantity that is negative")
+    dup = _create(client, "flag negative component quantity in bom")
+    assert dup.status_code == 409
+    assert "already exists" in dup.text.lower()
+
+
+def test_activate_then_deactivate_rule(client):
+    rid = _create(client, "Find BOM component quantity that is negative").json()["rule_id"]
+    assert client.post(f"/rules/{rid}/activate").json()["status"] == "active"
+    assert client.post("/run-all").json()["groups"].get(rid) is not None
+    assert client.post(f"/rules/{rid}/deactivate").json()["status"] == "inactive"
+    assert rid not in client.post("/run-all").json()["groups"]
+
+
+def test_delete_rule(client):
+    rid = _create(client, "Find BOM component quantity that is negative").json()["rule_id"]
+    assert client.delete(f"/rules/{rid}").json()["deleted"] is True
+    governance = client.get("/governance").json()
+    assert not [r for r in governance["rules"] if r["rule_id"] == rid]
+
+
+def test_delete_unknown_rule_returns_404(client):
+    assert client.delete("/rules/NL_DOES_NOT_EXIST").status_code == 404
+
+
+def test_cannot_change_builtin_rule(client):
+    # Built-in rules are not business-authored and must not be mutable here.
+    assert client.post("/rules/ENDPRUEFUNG_ZERO_WORKLOAD/activate").status_code == 403
+    assert client.delete("/rules/ENDPRUEFUNG_ZERO_WORKLOAD").status_code == 403
+
+
+def test_max_nl_rule_cap(client, monkeypatch):
+    monkeypatch.setattr(main, "MAX_NL_RULES", 1)
+    assert _create(client, "Find BOM component quantity that is negative").status_code == 200
+    capped = _create(client, "Find routing base quantity that is missing")
+    assert capped.status_code == 400
+    assert "limit reached" in capped.text.lower()
+
+
+def test_api_key_required_when_configured(client, monkeypatch):
+    monkeypatch.setenv("APP_API_KEY", "secret123")
+    blocked = _create(client, "Find BOM component quantity that is negative")
+    assert blocked.status_code == 401
+    allowed = client.post(
+        "/generate-rule-from-text",
+        json={"rule_text": "Find BOM component quantity that is negative"},
+        headers={"X-API-Key": "secret123"},
+    )
+    assert allowed.status_code == 200
+
+
+def test_rate_limit_enforced(client, monkeypatch):
+    monkeypatch.setattr(main, "RULE_RATE_LIMIT_PER_MIN", 1)
+    monkeypatch.setattr(main, "_RATE_BUCKET", {})
+    assert _create(client, "Find BOM component quantity that is negative").status_code == 200
+    assert _create(client, "Find routing base quantity that is missing").status_code == 429
+
+
+def test_auto_activate_env(client, monkeypatch):
+    monkeypatch.setattr(main, "RULE_AUTO_ACTIVATE", True)
+    res = _create(client, "Find BOM component quantity that is negative").json()
+    assert res["status"] == "active"
+
+
+# --- Keyword extractor robustness ------------------------------------------
+
+def test_mentions_zero_ignores_embedded_digit():
+    from backend.agents.spec_extractor import _mentions_zero
+
+    assert _mentions_zero("zero employees")
+    assert _mentions_zero("employees = 0")
+    assert _mentions_zero("missing unit of measure")
+    assert not _mentions_zero("operations with 100 employees")
+    assert not _mentions_zero("year 2020 batch")
+
+
+def test_keyword_inconsistency_builds_inconsistent_across(client):
+    from backend.agents.spec_extractor import build_rule
+
+    rule, meta = build_rule(
+        "employee count is inconsistent across the same work center",
+        main.catalog_columns(),
+    )
+    assert meta["source"] == "keyword"
+    assert "inconsistent" in rule["sql"].lower() or "count(distinct" in rule["sql"].lower()
+    assert set(rule["source_fields"]) == {"Number_of_employees_PLPO_ANZMA", "Object_ID_PLPO_ARBID"}
+
+
+def test_llm_spec_extracts_json_from_fenced_content(monkeypatch):
+    from backend.agents import spec_extractor
+
+    monkeypatch.delenv("OPENROUTER_DISABLED", raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+    # Model ignores response_format and wraps JSON in a fence + prose.
+    monkeypatch.setattr(
+        spec_extractor,
+        "chat",
+        lambda system, user, as_json=False: 'Sure:\n```json\n{"table":"bom","field":"Component_Quantity_STPO_MENGE","operator":"is_negative"}\n```',
+    )
+    spec = spec_extractor._llm_spec("flag negative quantities")
+    assert spec == {"table": "bom", "field": "Component_Quantity_STPO_MENGE", "operator": "is_negative"}

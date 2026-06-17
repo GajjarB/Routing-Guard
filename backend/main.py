@@ -19,17 +19,27 @@ from dotenv import load_dotenv
 
 # Load .env (e.g. OPENROUTER_API_KEY) before anything reads os.environ.
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from time import monotonic
+
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlglot import exp
 
-from backend.agents.ask_agent import AskError, generate_sql, repair_sql, summarize
+from backend.agents.ask_agent import (
+    AskError,
+    generate_sql,
+    repair_sql,
+    select_relevant_columns,
+    summarize,
+    summarize_stream,
+)
 from backend.agents.llm import get_model, set_model
 from backend.agents.llm import status as llm_status
 from backend.agents.rule_generator import generate_rules
 from backend.agents.rule_quality import check_rules
+from backend.agents.rule_quality import _norm_sql as norm_sql
 from backend.agents.spec_extractor import VagueRuleError, build_rule
 from backend.datasource import DatabricksRestDataSource, DataSourceError, DuckDBDataSource
 
@@ -55,6 +65,43 @@ BLOCKED_SQL = {"Insert", "Update", "Delete", "Drop", "Alter", "Create", "Truncat
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("wieland-agent")
 DB_LOCK = RLock()
+
+# --- Governance config (all overridable via env) ---------------------------
+NL_AGENT = "nl_rule_agent"  # internal lineage tag for business-authored rules
+# New business rules start as drafts and must be approved before they run, so a
+# single submission cannot silently enter the scheduled validation set.
+RULE_AUTO_ACTIVATE = os.environ.get("RULE_AUTO_ACTIVATE", "false").strip().lower() in {"1", "true", "yes"}
+# Hard ceiling on stored business rules to bound governance growth / abuse.
+MAX_NL_RULES = int(os.environ.get("MAX_NL_RULES", "200"))
+# Per-IP rule-creation rate limit (creations per rolling minute).
+RULE_RATE_LIMIT_PER_MIN = int(os.environ.get("RULE_RATE_LIMIT_PER_MIN", "20"))
+_RATE_BUCKET: dict[str, list[float]] = {}
+
+
+def require_auth(x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> None:
+    """Optional shared-secret gate on state-changing endpoints.
+
+    When ``APP_API_KEY`` is unset (default / demo) every request is allowed. Set
+    it in the environment to require an ``X-API-Key`` header. Read at call time so
+    tests and .env can toggle it without a restart.
+    """
+    expected = os.environ.get("APP_API_KEY", "").strip()
+    if expected and (x_api_key or "").strip() != expected:
+        raise HTTPException(status_code=401, detail="Missing or invalid X-API-Key.")
+
+
+def rate_limit(request: Request) -> None:
+    """In-process per-IP token bucket. No external dependency."""
+    client_ip = request.client.host if request.client else "unknown"
+    now = monotonic()
+    recent = [t for t in _RATE_BUCKET.get(client_ip, []) if now - t < 60.0]
+    if len(recent) >= RULE_RATE_LIMIT_PER_MIN:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Rate limit: max {RULE_RATE_LIMIT_PER_MIN} rule creations/minute. Wait and retry.",
+        )
+    recent.append(now)
+    _RATE_BUCKET[client_ip] = recent
 
 app = FastAPI(title="Wieland Data Validation Agent", version="0.1.0")
 app.add_middleware(
@@ -89,6 +136,7 @@ class Rule(BaseModel):
 
 class NaturalLanguageRuleRequest(BaseModel):
     rule_text: str
+    author: str = "business_user"
 
 
 class AskTurn(BaseModel):
@@ -470,7 +518,8 @@ def governance_columns() -> str:
         recommended_action VARCHAR,
         confidence VARCHAR,
         automation_risk VARCHAR,
-        example_issue VARCHAR
+        example_issue VARCHAR,
+        author VARCHAR
     """
 
 
@@ -487,6 +536,7 @@ def ensure_governance_table() -> None:
             "confidence": "VARCHAR",
             "automation_risk": "VARCHAR",
             "example_issue": "VARCHAR",
+            "author": "VARCHAR",
         }
         for name, dtype in migrations.items():
             if name not in existing:
@@ -499,10 +549,17 @@ def sync_governance(rules: list[Rule] | None = None) -> None:
     now = datetime.now(timezone.utc)
     with con() as db:
         for rule in rules:
-            existing = db.execute("SELECT created_at, last_run_at, last_issue_count FROM governance WHERE rule_id = ?", [rule.id]).fetchone()
+            existing = db.execute(
+                "SELECT created_at, last_run_at, last_issue_count, status, author FROM governance WHERE rule_id = ?",
+                [rule.id],
+            ).fetchone()
             created_at = existing[0] if existing else now
             last_run_at = existing[1] if existing else None
             last_issue_count = existing[2] if existing and existing[2] is not None else 0
+            # Preserve a previously stored status (draft / inactive) across syncs;
+            # only fall back to the rule's active flag for brand-new rows.
+            status = existing[3] if existing and existing[3] else ("active" if rule.active else "inactive")
+            author = existing[4] if existing and existing[4] else (NL_AGENT if rule.generated else "system_agent")
             db.execute("DELETE FROM governance WHERE rule_id = ?", [rule.id])
             db.execute(
                 """
@@ -510,9 +567,9 @@ def sync_governance(rules: list[Rule] | None = None) -> None:
                     rule_id, rule_name, created_by, created_at, version, sql, explanation,
                     source_fields, status, generated, last_run_at, last_issue_count,
                     table_name, severity, business_impact, expected_logic, recommended_action,
-                    confidence, automation_risk, example_issue
+                    confidence, automation_risk, example_issue, author
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     rule.id,
@@ -523,7 +580,7 @@ def sync_governance(rules: list[Rule] | None = None) -> None:
                     rule.sql,
                     rule.explanation,
                     json.dumps(rule.source_fields or rule.columns),
-                    "active" if rule.active else "inactive",
+                    status,
                     rule.generated,
                     last_run_at,
                     last_issue_count,
@@ -535,13 +592,25 @@ def sync_governance(rules: list[Rule] | None = None) -> None:
                     rule.confidence,
                     rule.automation_risk,
                     rule.example_issue or rule_example_issue(rule),
+                    author,
                 ],
             )
 
 
-def save_rule_to_governance(rule: Rule) -> None:
+def save_rule_to_governance(rule: Rule, *, status: str = "draft", author: str = "business_user") -> int:
+    """Insert/replace a business rule, bumping version on re-create.
+
+    Returns the stored version. Re-submitting the same rule_id (identical idea)
+    increments the version instead of pretending it is always v1, giving real
+    edit lineage. Returns the version actually stored.
+    """
     ensure_governance_table()
     with con() as db:
+        prior = db.execute(
+            "SELECT version, created_at FROM governance WHERE rule_id = ?", [rule.id]
+        ).fetchone()
+        version = (int(prior[0]) + 1) if prior and prior[0] is not None else 1
+        created_at = prior[1] if prior else datetime.now(timezone.utc)
         db.execute("DELETE FROM governance WHERE rule_id = ?", [rule.id])
         db.execute(
             """
@@ -549,20 +618,20 @@ def save_rule_to_governance(rule: Rule) -> None:
                 rule_id, rule_name, created_by, created_at, version, sql, explanation,
                 source_fields, status, generated, last_run_at, last_issue_count,
                 table_name, severity, business_impact, expected_logic, recommended_action,
-                confidence, automation_risk, example_issue
+                confidence, automation_risk, example_issue, author
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 rule.id,
                 rule.name,
                 rule.created_by,
-                datetime.now(timezone.utc),
-                rule.version,
+                created_at,
+                version,
                 rule.sql,
                 rule.explanation,
                 json.dumps(rule.source_fields or rule.columns),
-                "active" if rule.active else "inactive",
+                status,
                 rule.generated,
                 None,
                 0,
@@ -574,8 +643,10 @@ def save_rule_to_governance(rule: Rule) -> None:
                 rule.confidence,
                 rule.automation_risk,
                 rule.example_issue or rule_example_issue(rule),
+                author,
             ],
         )
+    return version
 
 
 def update_governance_run(rule: Rule, issue_count: int) -> None:
@@ -782,7 +853,7 @@ def startup() -> None:
     sync_governance()
 
 
-@app.post("/upload")
+@app.post("/upload", dependencies=[Depends(require_auth)])
 async def upload(routing: UploadFile | None = File(None), bom: UploadFile | None = File(None)) -> dict[str, Any]:
     DATA_DIR.mkdir(exist_ok=True)
     loaded = []
@@ -814,7 +885,7 @@ def rules() -> list[dict[str, Any]]:
     return [rule_payload(r) for r in get_all_rules()]
 
 
-@app.post("/demo-reset")
+@app.post("/demo-reset", dependencies=[Depends(require_auth)])
 def demo_reset() -> dict[str, Any]:
     routing_path = DATA_DIR / "Michael_Ruhland_CA03.xlsx"
     bom_path = DATA_DIR / "Michael_Ruhland_CS03.xlsx"
@@ -845,9 +916,28 @@ def demo_reset() -> dict[str, Any]:
     }
 
 
-@app.post("/generate-rule-from-text")
+def _nl_rule_count() -> int:
+    return sum(1 for r in load_nl_rules())
+
+
+def _find_duplicate_rule(rule: Rule) -> Rule | None:
+    """Return an existing rule whose SQL is semantically identical (#4).
+
+    Same rule_id is an in-place edit (allowed, bumps version), so it is skipped.
+    Any *other* rule with the same normalized SQL is a true duplicate.
+    """
+    new_norm = norm_sql(rule.sql)
+    for existing in get_all_rules():
+        if existing.id != rule.id and norm_sql(existing.sql) == new_norm:
+            return existing
+    return None
+
+
+@app.post("/generate-rule-from-text", dependencies=[Depends(require_auth), Depends(rate_limit)])
 def generate_rule_from_text_endpoint(request: NaturalLanguageRuleRequest) -> dict[str, Any]:
     ensure_data_loaded()
+
+    existing_id_set = {r.id for r in load_nl_rules()}
     try:
         raw, meta = build_rule(request.rule_text, catalog_columns())
     except VagueRuleError as exc:
@@ -857,14 +947,14 @@ def generate_rule_from_text_endpoint(request: NaturalLanguageRuleRequest) -> dic
         id=raw["rule_id"],
         name=raw["name"],
         severity=raw["severity"],
-        active=True,
+        active=False,  # drafts are inactive until approved
         table=raw["table"],
         explanation=raw["description"],
         sql=raw["sql"],
         columns=raw["source_fields"],
         generated=True,
         version=1,
-        created_by="nl_rule_agent",
+        created_by=NL_AGENT,
         source_fields=raw["source_fields"],
         business_impact=raw["business_impact"],
         expected_logic=raw["expected_logic"],
@@ -874,17 +964,37 @@ def generate_rule_from_text_endpoint(request: NaturalLanguageRuleRequest) -> dic
         example_issue=raw.get("example_issue", ""),
     )
 
+    # Cap total business rules so the governance set cannot grow unbounded (#15).
+    is_new = rule.id not in existing_id_set
+    if is_new and _nl_rule_count() >= MAX_NL_RULES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Rule limit reached ({MAX_NL_RULES}). Delete unused rules before creating new ones.",
+        )
+
     validate_sql(rule.sql, rule.table, rule.columns)
     quality = check_rules([rule.model_dump()], all_known_columns())
     blocking = [
         warning
         for warning in quality["warnings"]
-        if warning["type"] in {"duplicate_rule_id", "duplicate_sql", "missing_source_fields", "missing_business_explanation", "invalid_sql", "unknown_columns", "weak_filter"}
+        if warning["type"] in {"missing_source_fields", "missing_business_explanation", "invalid_sql", "unknown_columns", "weak_filter"}
     ]
     if blocking:
         raise HTTPException(status_code=400, detail={"message": "Generated rule failed quality checks.", "quality_warnings": blocking})
 
-    save_rule_to_governance(rule)
+    # Reject a rule that duplicates an existing one's SQL (#4).
+    duplicate = _find_duplicate_rule(rule)
+    if duplicate is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": f"An equivalent rule already exists: {duplicate.name} ({duplicate.id}).",
+                "existing_rule_id": duplicate.id,
+            },
+        )
+
+    status = "active" if RULE_AUTO_ACTIVATE else "draft"
+    version = save_rule_to_governance(rule, status=status, author=(request.author or "business_user").strip() or "business_user")
     preview_rows = preview_rule(rule, 10)
     sync_governance(get_all_rules())
     return {
@@ -893,6 +1003,9 @@ def generate_rule_from_text_endpoint(request: NaturalLanguageRuleRequest) -> dic
         "description": rule.explanation,
         "sql": rule.sql,
         "severity": rule.severity,
+        "status": status,
+        "version": version,
+        "author": request.author,
         "source_fields": rule.source_fields,
         "business_impact": rule.business_impact,
         "confidence": rule.confidence,
@@ -904,6 +1017,48 @@ def generate_rule_from_text_endpoint(request: NaturalLanguageRuleRequest) -> dic
         "source": meta.get("source", "keyword"),
         "model": meta.get("model"),
     }
+
+
+def _set_rule_status(rule_id: str, status: str) -> dict[str, Any]:
+    ensure_governance_table()
+    with con() as db:
+        row = db.execute(
+            "SELECT created_by FROM governance WHERE rule_id = ?", [rule_id]
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Rule not found.")
+        if row[0] != NL_AGENT:
+            raise HTTPException(status_code=403, detail="Only business-authored rules can be changed.")
+        db.execute("UPDATE governance SET status = ? WHERE rule_id = ?", [status, rule_id])
+    return {"rule_id": rule_id, "status": status}
+
+
+@app.post("/rules/{rule_id}/activate", dependencies=[Depends(require_auth)])
+def activate_rule(rule_id: str) -> dict[str, Any]:
+    """Approve a draft / re-enable a business rule so it runs (#2, #10)."""
+    return _set_rule_status(rule_id, "active")
+
+
+@app.post("/rules/{rule_id}/deactivate", dependencies=[Depends(require_auth)])
+def deactivate_rule(rule_id: str) -> dict[str, Any]:
+    """Stop a business rule from running without deleting it (#10)."""
+    return _set_rule_status(rule_id, "inactive")
+
+
+@app.delete("/rules/{rule_id}", dependencies=[Depends(require_auth)])
+def delete_rule(rule_id: str) -> dict[str, Any]:
+    """Delete a single business-authored rule (#10)."""
+    ensure_governance_table()
+    with con() as db:
+        row = db.execute(
+            "SELECT created_by FROM governance WHERE rule_id = ?", [rule_id]
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Rule not found.")
+        if row[0] != NL_AGENT:
+            raise HTTPException(status_code=403, detail="Only business-authored rules can be deleted.")
+        db.execute("DELETE FROM governance WHERE rule_id = ?", [rule_id])
+    return {"rule_id": rule_id, "deleted": True}
 
 
 @app.get("/catalog")
@@ -921,7 +1076,7 @@ def llm_status_endpoint() -> dict[str, Any]:
     return llm_status()
 
 
-@app.post("/llm/model")
+@app.post("/llm/model", dependencies=[Depends(require_auth)])
 def llm_set_model(request: ModelRequest) -> dict[str, Any]:
     """Switch the active OpenRouter model (no restart needed)."""
     try:
@@ -941,9 +1096,12 @@ def ask(request: AskRequest) -> dict[str, Any]:
     """
     ensure_data_loaded()
     catalog = catalog_columns()
+    # Only a relevant slice of the catalog is sent to the model (speed); the full
+    # catalog still governs validation in validate_query.
+    model_catalog = select_relevant_columns(request.question, catalog, [t.model_dump() for t in request.history])
     history = [turn.model_dump() for turn in request.history]
     try:
-        raw_sql = generate_sql(request.question, catalog, history)
+        raw_sql = generate_sql(request.question, model_catalog, history)
     except AskError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
@@ -960,7 +1118,7 @@ def ask(request: AskRequest) -> dict[str, Any]:
         # Many failures are model SQL-quality errors (type/binder). Give the model
         # one chance to repair the query using the real DuckDB error message.
         try:
-            raw_sql = repair_sql(request.question, raw_sql, str(exc), catalog)
+            raw_sql = repair_sql(request.question, raw_sql, str(exc), model_catalog)
             safe_sql = validate_query(raw_sql)
             rows = data_source().rows(safe_sql)
         except AskError as repair_exc:
@@ -984,7 +1142,91 @@ def ask(request: AskRequest) -> dict[str, Any]:
     }
 
 
-@app.post("/run-rule/{rule_id}")
+def _sse(event: dict[str, Any]) -> str:
+    return f"data: {json.dumps(event, default=str)}\n\n"
+
+
+@app.post("/ask/stream")
+def ask_stream(request: AskRequest) -> StreamingResponse:
+    """Streaming Ask Anything: emits Server-Sent Events for live progress.
+
+    Stages (interpreting → writing_sql → running → answering) and the answer
+    tokens stream as they happen, so the UI shows what is going on and the answer
+    appears immediately instead of after one long blocking wait.
+    """
+    ensure_data_loaded()
+    catalog = catalog_columns()
+    history = [turn.model_dump() for turn in request.history]
+    model_catalog = select_relevant_columns(request.question, catalog, history)
+    question = request.question
+
+    def stages():
+        yield _sse({"type": "stage", "stage": "interpreting", "label": "Reading your question"})
+
+        # 1) Write SQL.
+        yield _sse({"type": "stage", "stage": "writing_sql", "label": "Writing the SQL query"})
+        try:
+            raw_sql = generate_sql(question, model_catalog, history)
+        except AskError as exc:
+            yield _sse({"type": "error", "message": str(exc)})
+            yield _sse({"type": "done"})
+            return
+        yield _sse({"type": "sql", "sql": raw_sql.strip()})
+
+        # 2) Validate + run, with one repair round on a DB error.
+        yield _sse({"type": "stage", "stage": "running", "label": "Running the query on your data"})
+        try:
+            rows = data_source().rows(validate_query(raw_sql))
+        except HTTPException as exc:
+            detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+            yield _sse({"type": "error", "message": detail, "generated_sql": raw_sql.strip()})
+            yield _sse({"type": "done"})
+            return
+        except DataSourceError as exc:
+            yield _sse({"type": "stage", "stage": "repairing", "label": "Fixing the query and retrying"})
+            try:
+                raw_sql = repair_sql(question, raw_sql, str(exc), model_catalog)
+                yield _sse({"type": "sql", "sql": raw_sql.strip()})
+                rows = data_source().rows(validate_query(raw_sql))
+            except (AskError, HTTPException, DataSourceError) as repair_exc:
+                message = repair_exc.detail if isinstance(getattr(repair_exc, "detail", None), str) else str(repair_exc)
+                yield _sse({"type": "error", "message": message, "generated_sql": raw_sql.strip()})
+                yield _sse({"type": "done"})
+                return
+
+        columns = list(rows[0].keys()) if rows else []
+        yield _sse({"type": "rows", "columns": columns, "rows": rows, "row_count": len(rows)})
+
+        # 3) Stream the natural-language answer.
+        yield _sse({"type": "stage", "stage": "answering", "label": "Writing the answer"})
+        answer_parts: list[str] = []
+        for piece in summarize_stream(question, rows, raw_sql.strip()):
+            answer_parts.append(piece)
+            yield _sse({"type": "answer_delta", "text": piece})
+
+        yield _sse(
+            {
+                "type": "result",
+                "question": question,
+                "answer": "".join(answer_parts).strip(),
+                "sql": raw_sql.strip(),
+                "columns": columns,
+                "rows": rows,
+                "row_count": len(rows),
+                "source": "openrouter",
+                "model": llm_status().get("model"),
+            }
+        )
+        yield _sse({"type": "done"})
+
+    return StreamingResponse(
+        stages(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
+    )
+
+
+@app.post("/run-rule/{rule_id}", dependencies=[Depends(require_auth)])
 def run_one(rule_id: str) -> dict[str, Any]:
     ensure_data_loaded()
     sync_governance()
@@ -994,7 +1236,7 @@ def run_one(rule_id: str) -> dict[str, Any]:
     return run_rule(rule)
 
 
-@app.post("/run-all")
+@app.post("/run-all", dependencies=[Depends(require_auth)])
 def run_all() -> dict[str, Any]:
     ensure_data_loaded()
     sync_governance()
@@ -1034,7 +1276,7 @@ def governance() -> dict[str, Any]:
     return {"rules": rows, "quality": quality}
 
 
-@app.post("/simulate-scheduled-run")
+@app.post("/simulate-scheduled-run", dependencies=[Depends(require_auth)])
 def simulate_scheduled_run() -> dict[str, Any]:
     report_data = run_all()
     return {

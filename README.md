@@ -26,7 +26,7 @@ The SAP source-of-record remains protected: the app has no SAP write path and no
 - Data source: swappable `DataSource` layer — local **mock Databricks** (DuckDB, default) or real **Databricks SQL Warehouse REST API** (one env swap)
 - SQL safety: SQLGlot
 - Frontend: React + Vite
-- Rule authoring: **OpenRouter LLM** (free model `nex-agi/nex-n2-pro:free`) → structured spec → deterministic compiler; deterministic keyword fallback when no key is set
+- Rule authoring: **OpenRouter LLM** (free model `nvidia/nemotron-3-ultra-550b-a55b:free`) → structured spec → deterministic compiler; deterministic keyword fallback when no key is set
 - Cost: **free model** on OpenRouter (requires a free OpenRouter API key); the rest of the stack is free/open-source
 
 ## Architecture: swappable data source
@@ -46,7 +46,7 @@ code above the data layer changes.
 
 ## AI rule authoring (OpenRouter, free model)
 
-Plain-English idea → **OpenRouter** (`nex-agi/nex-n2-pro:free`) proposes a
+Plain-English idea → **OpenRouter** (`nvidia/nemotron-3-ultra-550b-a55b:free`) proposes a
 *structured JSON spec* (never raw SQL) → deterministic compiler validates every
 field against the **live catalog** and emits safe templated SQL → SQLGlot gate →
 live preview.
@@ -86,7 +86,7 @@ Env (defaults are sane; only the key is required to enable the LLM):
 
 ```text
 OPENROUTER_API_KEY=          # required to enable the LLM
-OPENROUTER_MODEL=nex-agi/nex-n2-pro:free
+OPENROUTER_MODEL=nvidia/nemotron-3-ultra-550b-a55b:free
 OPENROUTER_TIMEOUT=60
 OPENROUTER_DISABLED=         # set 1 to force keyword fallback (e.g. for tests)
 DATA_SOURCE=mock             # or: databricks
@@ -166,7 +166,7 @@ SQL Safety Agent enforces:
 
 Execution Agent runs safe SQL in DuckDB.
 
-Governance Agent stores safe generated rules as active history records. Natural-language rules are stored with `created_by = nl_rule_agent`.
+Governance Agent stores safe generated rules as versioned history records. Natural-language rules are stored with `created_by = nl_rule_agent` and an `author` (who submitted it). Business rules are saved as **drafts** and only run after explicit approval (see Governance below).
 
 Report Agent writes `example_report.json` and returns issues with:
 
@@ -209,28 +209,50 @@ Generated:
 
 Natural-language generated rules:
 
-- created from the Create Rule page or `POST /generate-rule-from-text`
-- automatically saved if safety and quality checks pass
-- included in future `/run-all` executions
+- created from the Create Rule page or `POST /generate-rule-from-text` (with an `author`)
+- saved as **draft** if safety and quality checks pass (set `RULE_AUTO_ACTIVATE=true` to publish immediately)
+- rejected if their SQL duplicates an existing rule (HTTP 409)
+- bounded by `MAX_NL_RULES` and a per-IP creation rate limit (`RULE_RATE_LIMIT_PER_MIN`)
+- included in `/run-all` only after approval (`POST /rules/{id}/activate`)
+
+### Rule lifecycle
+
+```
+submit text ─▶ guard ─▶ LLM/keyword spec ─▶ compiler (catalog-validated, templated SQL)
+            ─▶ SELECT-only gate ─▶ quality gate ─▶ duplicate check ─▶ saved as DRAFT
+            ─▶ approve ─▶ ACTIVE (runs in /run-all + schedule)
+                       ─▶ deactivate ─▶ INACTIVE   ─▶ delete ─▶ removed
+```
+
+Re-submitting the same idea updates the rule in place and increments its version.
+
+### Access control
+
+State-changing endpoints (create / activate / deactivate / delete / run / upload /
+demo-reset / model switch) honor an optional `APP_API_KEY`. When set, requests must
+send a matching `X-API-Key` header (configurable in the UI). Unset = open demo mode.
 
 ## Governance
 
 `GET /governance` returns rule history and quality warnings. Governance metadata is stored in DuckDB:
 
 - rule id/name
-- created by `system_agent`
+- created by (`system_agent` for built-in/generated, `nl_rule_agent` for business rules)
+- `author` (human who submitted a business rule)
 - created timestamp
-- version
+- version (increments on each edit)
 - SQL
 - explanation
 - source fields
-- status
+- status (`draft` / `active` / `inactive`)
 - last run timestamp
 - last issue count
 
-The Governance page shows duplicate, overlap, and possible contradiction warnings from the Rule Quality Checker.
+The Governance page shows duplicate, overlap, and possible contradiction warnings from
+the Rule Quality Checker, and lets you **Activate / Deactivate / Delete** business rules.
 
-Natural-language rules appear in Governance with origin `natural language`, version `1`, active status, SQL, source fields, last run time, and issue count.
+Duplicate detection runs at creation time against **all** existing rules, so an
+equivalent rule cannot be created twice.
 
 Rules also expose:
 
@@ -248,7 +270,10 @@ Rules also expose:
 - `POST /llm/model` (switch the active OpenRouter model)
 - `GET /rules`
 - `POST /demo-reset`
-- `POST /generate-rule-from-text` (OpenRouter → spec → compiler; response includes `source`: `openrouter` or `keyword`)
+- `POST /generate-rule-from-text` (OpenRouter → spec → compiler; saved as draft; response includes `status`, `version`, `author`, and `source`: `openrouter` or `keyword`)
+- `POST /rules/{rule_id}/activate` (approve a draft / re-enable a rule)
+- `POST /rules/{rule_id}/deactivate` (stop a rule running without deleting)
+- `DELETE /rules/{rule_id}` (delete a business-authored rule)
 - `POST /ask` (Ask Anything: read-only NL Q&A — OpenRouter writes a SELECT, gated + run, answered with rows)
 - `POST /run-rule/{rule_id}`
 - `POST /run-all`
@@ -256,6 +281,9 @@ Rules also expose:
 - `GET /report/export`
 - `GET /governance`
 - `POST /simulate-scheduled-run`
+
+State-changing endpoints accept an optional `X-API-Key` header (required only when
+`APP_API_KEY` is set server-side).
 
 Scheduled simulation returns a Monday 08:00 run summary. No real cron is installed.
 
@@ -267,7 +295,7 @@ Invoke-RestMethod -Method Post http://127.0.0.1:8000/generate-rule-from-text `
   -Body '{"rule_text":"Find routing operations where final inspection has zero employees or zero time"}'
 ```
 
-Response includes generated SQL, source fields, quality warnings, saved status, and preview rows. No approval button exists; safe rules are saved automatically.
+Response includes generated SQL, source fields, quality warnings, preview rows, and the draft `status`/`version`. Safe rules are saved as drafts; click **Approve & activate** (or `POST /rules/{id}/activate`) to make them run.
 
 `POST /demo-reset` makes demos repeatable. It removes natural-language rules, clears the latest report, reloads sample Excel files, and restores only built-in plus deterministic generated rules.
 
@@ -279,7 +307,7 @@ Response includes generated SQL, source fields, quality warnings, saved status, 
 2. Schema Explorer: show SAP-style parsing from Excel columns into SAP table/field/business area.
 3. Run all rules: click `Run all`, then show Results with material, routing/BOM, wrong value, expected logic, and recommended action.
 4. Governance: show rule history, confidence, automation risk, source fields, last issue count, and duplicate/overlap warnings.
-5. Create Rule: type `Find routing operations where final inspection has zero employees or zero time`; show generated SQL, source fields, no quality warnings, preview rows, and auto-save status.
+5. Create Rule: type `Find routing operations where final inspection has zero employees or zero time`; show generated SQL, source fields, preview rows, the draft status, then click **Approve & activate**.
 6. Report/export: return to Results and click `Export CSV`.
 
 Optional before presenting:
