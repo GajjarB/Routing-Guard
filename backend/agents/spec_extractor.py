@@ -184,6 +184,9 @@ def _keyword_spec(lowered: str) -> dict[str, Any] | None:  # noqa: C901
             return {"table": "routing", "field": "Base_Quantity_PLPO_BMSCH", "group_field": "Group_PLPO_PLNNR", "operator": "inconsistent_across", "severity": "warning"}
 
     # ── Routing checks ────────────────────────────────────────────────────────
+    # Must be defined before the final_inspection guard below that references it.
+    non_final = _has(lowered, "not a final", "not final", "non-final", "non final", "excluding final", "is not a final")
+
     # Only route to final_inspection_no_workload when the text is ABOUT a final inspection
     # operation — not when it says "excluding final inspection" (non_final=True in that case).
     if final_inspection and not non_final and (employee or time):
@@ -191,7 +194,6 @@ def _keyword_spec(lowered: str) -> dict[str, Any] | None:  # noqa: C901
 
     vgw_all_zero = _has(lowered, "all three standard", "all standard value", "vgw01", "vgw02", "vgw03",
                         "standard times zero", "standard values zero")
-    non_final = _has(lowered, "not a final", "not final", "non-final", "non final", "excluding final", "is not a final")
     if vgw_all_zero and (zero_or_missing or non_final):
         return {"table": "routing", "operator": "all_standard_times_zero_nonfinal", "severity": "warning"}
 
