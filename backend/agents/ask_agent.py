@@ -14,10 +14,22 @@ from __future__ import annotations
 import json
 import os
 import re
+from pathlib import Path
 from typing import Any
 
 from backend.agents.llm import LLMError, chat, chat_stream, llm_disabled
 from backend.agents.spec_extractor import MUTATION_WORDS
+
+
+def load_table_descriptions() -> dict[str, str]:
+    """Load SAP table context from description files, keyed by table name."""
+    descriptions: dict[str, str] = {}
+    tableinfos_dir = Path(__file__).resolve().parents[1] / "tableinfos"
+    for name, table_key in [("routings", "routing"), ("bom", "bom")]:
+        p = tableinfos_dir / f"{name}.description"
+        if p.exists():
+            descriptions[table_key] = p.read_text(encoding="utf-8")
+    return descriptions
 
 # Compact, business-relevant schema shown to the model. The strong read-only
 # gate in main validates against the full real catalog, so this is grounding,
@@ -47,13 +59,26 @@ _SQL_RULES = (
 )
 
 
-def _build_sql_system(catalog: dict[str, list[str]] | None) -> str:
+def _build_sql_system(
+    catalog: dict[str, list[str]] | None,
+    descriptions: dict[str, str] | None = None,
+) -> str:
     """System prompt grounded on the REAL catalog so any column is answerable.
 
     Falls back to the compact static hint when no catalog is supplied (tests,
     direct calls). The strong read-only gate in main is still the trust boundary.
+    If SAP table descriptions are provided they are prepended so the model
+    understands field meanings without hallucinating column names.
     """
-    return _SQL_RULES + "\n\n" + _schema_context(catalog)
+    schema = _schema_context(catalog)
+    if descriptions:
+        desc_block = "\n\n".join(
+            f"--- {table.upper()} TABLE DESCRIPTION ---\n{desc}"
+            for table, desc in descriptions.items()
+            if desc
+        )
+        return _SQL_RULES + "\n\n" + desc_block + "\n\n" + schema
+    return _SQL_RULES + "\n\n" + schema
 
 
 def _schema_context(catalog: dict[str, list[str]] | None) -> str:
@@ -228,7 +253,8 @@ def generate_sql(
 ) -> str:
     """Turn a question (with optional prior turns) into a read-only SQL string."""
     cleaned = guard_question(question)
-    system = _build_sql_system(catalog)
+    descriptions = load_table_descriptions()
+    system = _build_sql_system(catalog, descriptions)
     user = _history_context(history) + f"Question: {cleaned}"
     raw = _llm_chat(system, user)
     sql = _strip_sql(raw)
@@ -253,7 +279,8 @@ def repair_sql(
     free models. One repair round, with the real error fed back, recovers most of
     them. Returns a new SELECT string; raises AskError if it still isn't a query.
     """
-    system = _build_sql_system(catalog)
+    descriptions = load_table_descriptions()
+    system = _build_sql_system(catalog, descriptions)
     user = (
         f"Question: {question}\n\n"
         f"This query failed to run:\n{failed_sql}\n\n"

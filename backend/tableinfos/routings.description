@@ -1,0 +1,41 @@
+A table containing SAP routing information for Wieland manufacturing operations.
+Combined from four core SAP routing tables (MAPL, PLKO, PLAS, PLPO) plus one work center table (CRHD) and one quality table (PLMK).
+
+SAP TABLE CONTEXT:
+- MAPL: Links materials to their routings (Material-to-Task-List assignment)
+- PLKO: Routing Header — one record per routing, holds header-level metadata
+- PLAS: Routing Sequence — defines the sequence of operations
+- PLPO: Routing Operations — one record per operation step, the richest table
+
+KEY FIELDS AND MEANINGS:
+Material identification:
+- Material_MAPL_MATNR — Material number (the finished product)
+- Plant_MAPL_WERKS — Plant where the routing is valid
+- Routing_Version_MAPL_VERSN — Routing version (allows multiple versions per material)
+
+Routing header (PLKO):
+- Group_PLPO_PLNNR — Routing group number (groups related routings)
+- Group_Counter_PLKO_PLNAL — Group counter (sub-identifier within a group)
+- Usage_PLKO_VERWE — Usage (1=production, 4=plant maintenance, etc.)
+- Overall_Status_PLKO_STATU — Status (4=released for production)
+- Base_Quantity_PLKO_BMSCH — Base quantity the routing is designed for (e.g., 1 PC or 1000 PC)
+- Description_PLKO_KTEXT — Routing description text
+
+Operations (PLPO — most important for validation):
+- Activity_PLPO_VORNR — Operation/activity number (e.g., 0010, 0020, 0030 — sequential steps)
+- Control_key_PLPO_STEUS — Control key (PP01=internal, PP02=external, PP03=milestone, etc.)
+- Object_ID_PLPO_ARBID — Work center object ID (links to the machine/department doing the work)
+- Plant_PLPO_WERKS — Plant for the operation
+- Operation_short_text_PLPO_LTXA1 — Operation short text (e.g., "ENDPRUEFUNG", "Schweissen", "Lackieren")
+- Standard_Value_PLPO_VGW01 — Standard value 1 (machine time, setup time, or labor time depending on control key)
+- Standard_Value_PLPO_VGW02 — Standard value 2 (often run time)
+- Standard_Value_PLPO_VGW03 — Standard value 3 (often teardown time)
+- Number_of_employees_PLPO_ANZMA — Number of employees/persons assigned to this operation
+- Base_Quantity_PLPO_BMSCH — Operation base quantity (should normally match header base quantity)
+
+COMMON VALIDATION ISSUES:
+- Operations with LTXA1 containing "ENDPRUEFUNG" or "FINAL INSPECTION" should have non-zero ANZMA and at least one non-zero VGW value
+- Object_ID_PLPO_ARBID should never be NULL for internal operations (STEUS=PP01)
+- Base quantities (PLKO_BMSCH vs PLPO_BMSCH) should be consistent within a routing group
+- ANZMA (employee count) should be consistent for the same work center across routing versions
+- Activity numbers (VORNR) should be unique within a routing group

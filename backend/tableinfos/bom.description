@@ -1,0 +1,39 @@
+A table containing SAP Bill of Materials (BOM) information for Wieland manufacturing.
+Combined from four core SAP BOM tables: MAST, STKO, STAS, STPO.
+
+SAP TABLE CONTEXT:
+- MAST: Material BOM Assignment — links materials to their BOMs
+- STKO: BOM Header — one record per BOM, holds header metadata
+- STAS: BOM Item Selection — controls which items are valid (date/change-number filtered)
+- STPO: BOM Items — one record per component, the richest and most important table
+
+KEY FIELDS AND MEANINGS:
+Material and BOM identification:
+- Material_MAST_MATNR — Finished product material number
+- Bill_of_Material_STPO_STLNR — BOM number (the actual BOM document)
+- Alternative_BOM_MAST_STLAL — Alternative BOM number (a material can have multiple BOMs for different purposes)
+- BOM_Usage_MAST_STLAN — BOM usage (1=production, 2=engineering, 5=costing)
+- Plant_MAST_WERKS — Plant
+
+BOM header (STKO):
+- BOM_Status_STKO_STLST — Status (1=active, 2=inactive)
+- Base_Quantity_STKO_BMENG — Base quantity the BOM is designed for
+
+BOM components (STPO — most important for validation):
+- Component_STPO_IDNRK — Component material number (the child/raw material)
+- Item_Number_STPO_POSNR — Line item number within the BOM
+- Item_Category_STPO_POSTP — Item category (L=stock item, N=non-stock, T=text item, R=variable-size)
+- Component_Quantity_STPO_MENGE — Quantity of this component required (per base quantity)
+- Component_UoM_STPO_MEINS — Unit of measure for the component quantity (e.g., KG, PC, M)
+- Component_Scrap__STPO_AUSCH — Component scrap percentage (e.g., 5 means 5% extra material ordered)
+- Operation_Scrap_in__STPO_AVOAU — Operation scrap percentage (additional loss during the operation)
+- Fixed_Quantity_STPO_FMENG — Fixed quantity flag (Y=quantity does not scale with order size)
+- Production_Relevant_STPO_SANFE — Whether component is relevant for production orders
+- Costing_Relevant_STKO_KALNR — Whether component is included in product costing
+
+COMMON VALIDATION ISSUES:
+- Component_Quantity_STPO_MENGE should never be negative or zero for stock items (POSTP=L)
+- Component_UoM_STPO_MEINS should never be blank for any component
+- Component_Scrap__STPO_AUSCH values above 100 are almost certainly data entry errors
+- The same component (IDNRK) should not appear twice in the same BOM under normal circumstances
+- Text items (POSTP=T) legitimately have zero quantity — exclude from quantity checks

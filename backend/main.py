@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import itertools
 import logging
 import csv
 import io
@@ -108,21 +109,19 @@ def rate_limit(request: Request) -> None:
 # ── Admin observability ────────────────────────────────────────────────────
 _admin_log: collections.deque = collections.deque(maxlen=500)
 _run_history: list = []
-_seq: int = 0
+_seq_counter = itertools.count()
 
 
 def _alog(level: str, message: str, **meta) -> None:
     """Append a structured log entry to the in-memory admin log (thread-safe)."""
-    global _seq
     entry = {
         "ts": datetime.now().strftime("%H:%M:%S"),
         "level": level,
         "msg": message,
-        "seq": _seq,
+        "seq": next(_seq_counter),
         **meta,
     }
     _admin_log.append(entry)
-    _seq += 1
 
 
 @asynccontextmanager
@@ -182,7 +181,7 @@ class Rule(BaseModel):
 
 
 class NaturalLanguageRuleRequest(BaseModel):
-    rule_text: str
+    rule_text: str = Field(max_length=2000)
     author: str = "business_user"
 
 
@@ -192,7 +191,7 @@ class AskTurn(BaseModel):
 
 
 class AskRequest(BaseModel):
-    question: str
+    question: str = Field(max_length=1000)
     history: list[AskTurn] = Field(default_factory=list)
 
 
@@ -967,7 +966,12 @@ def demo_reset() -> dict[str, Any]:
 
 
 def _nl_rule_count() -> int:
-    return sum(1 for r in load_nl_rules())
+    ensure_governance_table()
+    with con() as db:
+        row = db.execute(
+            "SELECT COUNT(*) FROM governance WHERE created_by = 'nl_rule_agent'"
+        ).fetchone()
+    return int(row[0]) if row else 0
 
 
 def _find_duplicate_rule(rule: Rule) -> Rule | None:
@@ -1319,7 +1323,6 @@ def run_all() -> dict[str, Any]:
 def governance() -> dict[str, Any]:
     ensure_data_loaded()
     rules = get_all_rules()
-    sync_governance(rules)
     quality = check_rules([rule.model_dump() for rule in rules], all_known_columns())
     with con() as db:
         cursor = db.execute("SELECT * FROM governance ORDER BY generated, rule_id")
@@ -1364,13 +1367,13 @@ def report() -> dict[str, Any]:
     return last_report
 
 
-@app.get("/admin", response_class=HTMLResponse)
+@app.get("/admin", response_class=HTMLResponse, dependencies=[Depends(require_auth)])
 async def serve_admin():
     html_path = Path(__file__).parent / "admin.html"
     return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
 
 
-@app.get("/api/admin/stats")
+@app.get("/api/admin/stats", dependencies=[Depends(require_auth)])
 def admin_stats() -> dict[str, Any]:
     all_rules: list[Rule] = []
     try:
@@ -1395,7 +1398,7 @@ def admin_stats() -> dict[str, Any]:
     }
 
 
-@app.get("/api/admin/stream")
+@app.get("/api/admin/stream", dependencies=[Depends(require_auth)])
 async def admin_stream():
     """Server-Sent Events — pushes new admin log entries as they arrive (poll-based, thread-safe)."""
     async def event_generator():
@@ -1415,6 +1418,53 @@ async def admin_stream():
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
     )
+
+
+@app.get("/suggested-rules")
+def suggested_rules() -> list[dict]:
+    """Return 5 curated rule suggestions for the UI demo."""
+    return [
+        {
+            "id": "suggest_missing_work_center",
+            "name": "Missing work center assignment",
+            "category": "routing",
+            "severity_hint": "critical",
+            "description": "Routing operations must have a work center assigned. Missing assignments break capacity planning.",
+            "rule_text": "Flag all routing operations where the work center object ID is missing or blank",
+        },
+        {
+            "id": "suggest_zero_component_qty",
+            "name": "BOM component with zero quantity",
+            "category": "bom",
+            "severity_hint": "critical",
+            "description": "A BOM component with zero or missing quantity will be ignored in MRP, causing material shortages.",
+            "rule_text": "Find all BOM components where the component quantity is zero, negative, or missing",
+        },
+        {
+            "id": "suggest_missing_uom",
+            "name": "BOM component missing unit of measure",
+            "category": "bom",
+            "severity_hint": "critical",
+            "description": "Every BOM component must have a unit of measure. Missing UoM breaks procurement and costing.",
+            "rule_text": "Find BOM items where the component unit of measure is blank or missing",
+        },
+        {
+            "id": "suggest_excessive_scrap",
+            "name": "Unusually high scrap percentage",
+            "category": "bom",
+            "severity_hint": "warning",
+            "description": "Component scrap percentages above 50% are almost always data entry errors and inflate material costs.",
+            "rule_text": "Flag BOM components where the component scrap percentage is greater than 50",
+        },
+        {
+            "id": "suggest_zero_standard_values",
+            "name": "Operations with all zero standard times",
+            "category": "routing",
+            "severity_hint": "warning",
+            "description": "Operations with no standard times (VGW01, VGW02, VGW03 all zero) are invisible to capacity planning and costing.",
+            "rule_text": "Flag routing operations where all three standard values VGW01, VGW02, and VGW03 are zero and the operation is not a final inspection",
+        },
+    ]
 
 
 @app.get("/report/export")
