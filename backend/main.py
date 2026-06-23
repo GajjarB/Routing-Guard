@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import asyncio
+import collections
 import logging
 import csv
 import io
 import json
 import os
 import re
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
@@ -23,7 +25,7 @@ from time import monotonic
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlglot import exp
 
@@ -103,7 +105,36 @@ def rate_limit(request: Request) -> None:
     recent.append(now)
     _RATE_BUCKET[client_ip] = recent
 
-app = FastAPI(title="Wieland Data Validation Agent", version="0.1.0")
+# ── Admin observability ────────────────────────────────────────────────────
+_admin_log: collections.deque = collections.deque(maxlen=500)
+_run_history: list = []
+_seq: int = 0
+
+
+def _alog(level: str, message: str, **meta) -> None:
+    """Append a structured log entry to the in-memory admin log (thread-safe)."""
+    global _seq
+    entry = {
+        "ts": datetime.now().strftime("%H:%M:%S"),
+        "level": level,
+        "msg": message,
+        "seq": _seq,
+        **meta,
+    }
+    _admin_log.append(entry)
+    _seq += 1
+
+
+@asynccontextmanager
+async def _lifespan(application: FastAPI):
+    auto_load_data()
+    sync_governance()
+    _alog("info", "Server started — data loaded and governance synced")
+    yield
+    _alog("info", "Server shutting down")
+
+
+app = FastAPI(title="Wieland Data Validation Agent", version="0.1.0", lifespan=_lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
@@ -111,6 +142,22 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def _log_requests(request: Request, call_next):
+    response = await call_next(request)
+    # Skip spammy admin-stream polling from the request log
+    if not request.url.path.startswith("/api/admin"):
+        log.info("%s %s → %s", request.method, request.url.path, response.status_code)
+    return response
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception(request: Request, exc: Exception):
+    log.exception("Unhandled error for %s %s", request.method, request.url.path)
+    _alog("error", f"Unhandled error: {request.method} {request.url.path} — {type(exc).__name__}: {exc}")
+    return JSONResponse(status_code=500, content={"error": "Internal server error"})
 
 
 class Rule(BaseModel):
@@ -769,10 +816,12 @@ def ensure_data_loaded() -> None:
 
 
 def run_rule(rule: Rule) -> dict[str, Any]:
+    _alog("info", f"Running rule: {rule.name}", rule_id=rule.id, table=rule.table, severity=rule.severity)
     safe_sql = validate_sql(rule.sql, rule.table, rule.columns)
     try:
         rows = data_source().rows(safe_sql)
     except DataSourceError as exc:
+        _alog("error", f"Rule {rule.id} data-source error: {exc}", rule_id=rule.id)
         raise HTTPException(status_code=502, detail=f"Data source error: {exc}") from exc
     issues = []
     for row in rows:
@@ -810,6 +859,12 @@ def run_rule(rule: Rule) -> dict[str, Any]:
             }
         )
     update_governance_run(rule, len(issues))
+    _alog(
+        "warn" if issues else "ok",
+        f"Rule {rule.id}: {len(issues)} issue(s)",
+        rule_id=rule.id,
+        count=len(issues),
+    )
     return {"rule": rule.model_dump(), "count": len(issues), "issues": issues}
 
 
@@ -846,11 +901,6 @@ def active_base_rules() -> list[Rule]:
     generated = [generated_rule_to_rule(rule) for rule in generate_rules(parsed_schema())]
     return RULES + generated
 
-
-@app.on_event("startup")
-def startup() -> None:
-    auto_load_data()
-    sync_governance()
 
 
 @app.post("/upload", dependencies=[Depends(require_auth)])
@@ -995,6 +1045,7 @@ def generate_rule_from_text_endpoint(request: NaturalLanguageRuleRequest) -> dic
 
     status = "active" if RULE_AUTO_ACTIVATE else "draft"
     version = save_rule_to_governance(rule, status=status, author=(request.author or "business_user").strip() or "business_user")
+    _alog("ok", f"NL rule saved: {rule.name} ({rule.id}) v{version} → {status}", rule_id=rule.id, status=status)
     preview_rows = preview_rule(rule, 10)
     sync_governance(get_all_rules())
     return {
@@ -1238,12 +1289,29 @@ def run_one(rule_id: str) -> dict[str, Any]:
 
 @app.post("/run-all", dependencies=[Depends(require_auth)])
 def run_all() -> dict[str, Any]:
+    global last_report, _run_history
     ensure_data_loaded()
     sync_governance()
     active = [r for r in get_all_rules() if r.active]
+    _alog("info", f"Validation run started — {len(active)} active rule(s)")
     results = [run_rule(rule) for rule in active]
-    global last_report
     last_report = build_report(results)
+    _run_history.append({
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "rules_run": len(active),
+        "total_issues": last_report["summary"]["total"],
+        "critical": last_report["summary"]["critical"],
+        "warning": last_report["summary"]["warning"],
+    })
+    if len(_run_history) > 20:
+        _run_history.pop(0)
+    _alog(
+        "ok",
+        f"Validation complete — {last_report['summary']['total']} issue(s) "
+        f"({last_report['summary']['critical']} critical, {last_report['summary']['warning']} warning)",
+        total=last_report["summary"]["total"],
+        critical=last_report["summary"]["critical"],
+    )
     return last_report
 
 
@@ -1294,6 +1362,59 @@ def report() -> dict[str, Any]:
     if REPORT_PATH.exists():
         return json.loads(REPORT_PATH.read_text(encoding="utf-8"))
     return last_report
+
+
+@app.get("/admin", response_class=HTMLResponse)
+async def serve_admin():
+    html_path = Path(__file__).parent / "admin.html"
+    return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
+
+
+@app.get("/api/admin/stats")
+def admin_stats() -> dict[str, Any]:
+    all_rules: list[Rule] = []
+    try:
+        all_rules = get_all_rules()
+    except Exception:
+        pass
+    rule_counts = {
+        "total": len(all_rules),
+        "active": sum(1 for r in all_rules if r.active),
+        "critical": sum(1 for r in all_rules if r.severity == "critical"),
+        "warning": sum(1 for r in all_rules if r.severity == "warning"),
+    }
+    kind = os.environ.get("DATA_SOURCE", "mock").strip().lower()
+    return {
+        "data_source": "databricks" if kind in {"databricks", "prod", "production"} else "mock",
+        "llm": llm_status(),
+        "rule_counts": rule_counts,
+        "last_run": _run_history[-1] if _run_history else None,
+        "run_history": _run_history[-10:],
+        "log_entries": list(_admin_log)[-100:],
+        "active_sse_clients": 0,
+    }
+
+
+@app.get("/api/admin/stream")
+async def admin_stream():
+    """Server-Sent Events — pushes new admin log entries as they arrive (poll-based, thread-safe)."""
+    async def event_generator():
+        snapshot = list(_admin_log)
+        for entry in snapshot[-50:]:
+            yield f"data: {json.dumps(entry, default=str)}\n\n"
+        last_seq = snapshot[-1]["seq"] if snapshot else -1
+        while True:
+            await asyncio.sleep(0.5)
+            for entry in list(_admin_log):
+                if entry["seq"] > last_seq:
+                    yield f"data: {json.dumps(entry, default=str)}\n\n"
+                    last_seq = entry["seq"]
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
+    )
 
 
 @app.get("/report/export")
