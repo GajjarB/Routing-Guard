@@ -2,24 +2,70 @@ A table containing SAP Bill of Materials (BOM) information for Wieland manufactu
 Combined from four core SAP BOM tables: MAST, STKO, STAS, STPO.
 
 SAP TABLE CONTEXT:
-- MAST: Material BOM Assignment — links materials to their BOMs
-- STKO: BOM Header — one record per BOM, holds header metadata
-- STAS: BOM Item Selection — controls which items are valid (date/change-number filtered)
+- MAST: Material BOM Assignment — links materials to their BOMs (analogous to MAPL for routings)
+- STKO: BOM Header — one record per BOM, holds header-level metadata (analogous to PLKO)
+- STAS: BOM Item Selection — controls which items are valid (date/change-number filtered, analogous to PLAS)
 - STPO: BOM Items — one record per component, the richest and most important table
 
-KEY FIELDS AND MEANINGS:
-Material and BOM identification:
+MAST — Material BOM Assignment
+Links a material number to its Bill of Materials. Key fields:
+MATNR — Material number (the finished product)
+STLNR — BOM number (the actual BOM document)
+STLAL — Alternative BOM number (a material can have multiple BOMs for different purposes)
+STLAN — BOM usage (1=production, 2=engineering, 5=costing)
+WERKS — Plant
+LOSVN / LOSBS — Lot size range (from/to) — determines which BOM applies at which production quantity
+
+STKO — BOM Header
+One record per BOM header. Key fields:
+STLNR — BOM number
+STLTY — BOM category (M=material, E=equipment, etc.)
+STLST — BOM status (1=active, 2=inactive)
+BMENG / BMEIN — Base quantity and unit of measure (e.g., "1 PC")
+BOMVERSN — BOM version
+DATUV / VALIDTO — Validity dates
+
+STAS — BOM Item Selection
+Connector table between header and items. Key fields:
+STLNR — BOM number
+STLKN — Item node (internal BOM item identifier)
+DATUV — Valid from date
+LKENZ — Deletion indicator (filter out deleted items)
+
+STPO — BOM Items (the main content, one record per component)
+Key fields:
+Identity:
+- Component_STPO_IDNRK (IDNRK) — Component material number (the child/raw material)
+- Item_Number_STPO_POSNR (POSNR) — Item number (line number in the BOM)
+- Item_Category_STPO_POSTP (POSTP) — Item category: L=stock item, N=non-stock, T=text item, R=variable-size
+
+Quantities:
+- Component_Quantity_STPO_MENGE (MENGE) — Component quantity required per base quantity
+- Component_UoM_STPO_MEINS (MEINS) — Unit of measure for the component quantity (e.g., KG, PC, M)
+- Fixed_Quantity_STPO_FMENG (FMENG) — Fixed quantity flag (Y = quantity does not scale with order size)
+
+Scrap and waste:
+- Component_Scrap__STPO_AUSCH (AUSCH) — Component scrap percentage (e.g., 5 means 5% extra ordered)
+- Operation_Scrap_in__STPO_AVOAU (AVOAU) — Operation scrap percentage (additional loss during the operation)
+
+Relevancy flags (what the component is used for):
+- Production_Relevant_STPO_SANFE (SANFE) — Production relevant
+- Costing relevant (SANKA) — Whether included in product costing
+- Sales relevant (RVREL) — For sales BOMs
+- Plant maintenance relevant (SANIN)
+
+Alternative items:
+- ALPGR — Alternative item group
+- EWAHR — Usage probability (e.g., 70% chance this alternative is used)
+
+KEY FIELDS AND MEANINGS (column names in the DuckDB table):
 - Material_MAST_MATNR — Finished product material number
 - Bill_of_Material_STPO_STLNR — BOM number (the actual BOM document)
-- Alternative_BOM_MAST_STLAL — Alternative BOM number (a material can have multiple BOMs for different purposes)
+- Alternative_BOM_MAST_STLAL — Alternative BOM number
 - BOM_Usage_MAST_STLAN — BOM usage (1=production, 2=engineering, 5=costing)
 - Plant_MAST_WERKS — Plant
-
-BOM header (STKO):
-- BOM_Status_STKO_STLST — Status (1=active, 2=inactive)
+- BOM_Status_STKO_STLST — BOM Status (1=active, 2=inactive)
 - Base_Quantity_STKO_BMENG — Base quantity the BOM is designed for
-
-BOM components (STPO — most important for validation):
 - Component_STPO_IDNRK — Component material number (the child/raw material)
 - Item_Number_STPO_POSNR — Line item number within the BOM
 - Item_Category_STPO_POSTP — Item category (L=stock item, N=non-stock, T=text item, R=variable-size)
@@ -31,9 +77,22 @@ BOM components (STPO — most important for validation):
 - Production_Relevant_STPO_SANFE — Whether component is relevant for production orders
 - Costing_Relevant_STKO_KALNR — Whether component is included in product costing
 
-COMMON VALIDATION ISSUES:
+COMMON VALIDATION ISSUES AND BUSINESS LOGIC:
 - Component_Quantity_STPO_MENGE should never be negative or zero for stock items (POSTP=L)
 - Component_UoM_STPO_MEINS should never be blank for any component
 - Component_Scrap__STPO_AUSCH values above 100 are almost certainly data entry errors
-- The same component (IDNRK) should not appear twice in the same BOM under normal circumstances
+- Operation_Scrap_in__STPO_AVOAU values above 50% are suspicious; above 100% are errors
+- The same component (IDNRK) should not appear twice in the same BOM (STLNR) under normal circumstances
 - Text items (POSTP=T) legitimately have zero quantity — exclude from quantity checks
+- A BOM component must never equal the parent material (IDNRK = MATNR) — that is a circular reference
+- Combined scrap (AUSCH + AVOAU) above 75% almost certainly indicates a data quality error
+- Negative scrap values (AUSCH < 0 or AVOAU < 0) are physically impossible
+- BOM item number (POSNR) should be unique within a BOM
+
+SQL TIPS FOR THIS TABLE:
+- Use TRY_CAST(Component_Quantity_STPO_MENGE AS DOUBLE) for numeric comparisons (field is stored as text from Excel import)
+- Use TRY_CAST(Component_Scrap__STPO_AUSCH AS DOUBLE) for scrap percentage comparisons
+- Use TRY_CAST(Operation_Scrap_in__STPO_AVOAU AS DOUBLE) for operation scrap comparisons
+- COALESCE(TRY_CAST(col AS DOUBLE), 0) to treat NULL as zero
+- Join on Bill_of_Material_STPO_STLNR to group by BOM
+- Use UPPER(TRIM(col)) for string comparisons

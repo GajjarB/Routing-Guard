@@ -20,8 +20,9 @@ import os
 import time
 from typing import Any
 
+_DEFAULT_MODEL = "openai/gpt-oss-120b:free"
+
 OPENROUTER_BASE = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
-OPENROUTER_MODEL = os.environ.get("OPENROUTER_MODEL", "nvidia/nemotron-3-ultra-550b-a55b:free")
 OPENROUTER_TIMEOUT = float(os.environ.get("OPENROUTER_TIMEOUT", "60"))
 # Free models can hiccup (429 / 5xx / empty completion). Retry a couple of times
 # with a short backoff before surfacing an error to the user.
@@ -29,11 +30,12 @@ OPENROUTER_RETRIES = int(os.environ.get("OPENROUTER_RETRIES", "2"))
 
 # Optional ranking headers OpenRouter uses to attribute traffic. Harmless if unset.
 OPENROUTER_REFERER = os.environ.get("OPENROUTER_REFERER", "http://localhost:5173")
-OPENROUTER_TITLE = os.environ.get("OPENROUTER_TITLE", "Wieland Data Validation Agent")
+OPENROUTER_TITLE = os.environ.get("OPENROUTER_TITLE", "Routing Guard")
 
-# Active model is mutable at runtime so the model can be switched without a
-# restart (kept for parity with the old UI behaviour).
-_RUNTIME: dict[str, str] = {"model": OPENROUTER_MODEL}
+# Active model is mutable at runtime. Initialised to None so that the first
+# get_model() call reads the current env (after load_dotenv has run), not a
+# stale module-import-time snapshot.
+_RUNTIME: dict[str, str | None] = {"model": None}
 
 
 class LLMError(RuntimeError):
@@ -41,6 +43,9 @@ class LLMError(RuntimeError):
 
 
 def get_model() -> str:
+    if _RUNTIME["model"] is None:
+        # First call after startup: read env (load_dotenv has already run in main.py).
+        _RUNTIME["model"] = os.environ.get("OPENROUTER_MODEL", _DEFAULT_MODEL)
     return _RUNTIME["model"]
 
 

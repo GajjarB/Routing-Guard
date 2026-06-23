@@ -33,9 +33,29 @@ Operations (PLPO — most important for validation):
 - Number_of_employees_PLPO_ANZMA — Number of employees/persons assigned to this operation
 - Base_Quantity_PLPO_BMSCH — Operation base quantity (should normally match header base quantity)
 
-COMMON VALIDATION ISSUES:
-- Operations with LTXA1 containing "ENDPRUEFUNG" or "FINAL INSPECTION" should have non-zero ANZMA and at least one non-zero VGW value
+Additional important columns:
+- Activity_Type_PLPO_LAR01 — Activity type 1 (links to cost center activity for costing)
+- Activity_Type_PLPO_LAR02 — Activity type 2
+- Activity_Type_PLPO_LAR03 — Activity type 3
+- Routing_Version_PLPO_VERSN — Version identifier on the operation
+- Overall_Status_PLKO_STATU — Routing release status (4=released for production)
+
+COMMON VALIDATION ISSUES AND BUSINESS LOGIC:
+- Operations with LTXA1 containing "ENDPRUEFUNG", "ENDPRÜFUNG", or "FINAL INSPECTION" should have non-zero ANZMA and at least one non-zero VGW value
 - Object_ID_PLPO_ARBID should never be NULL for internal operations (STEUS=PP01)
 - Base quantities (PLKO_BMSCH vs PLPO_BMSCH) should be consistent within a routing group
 - ANZMA (employee count) should be consistent for the same work center across routing versions
 - Activity numbers (VORNR) should be unique within a routing group
+- All three standard values (VGW01, VGW02, VGW03) being zero on a non-inspection operation means no costing is possible
+- Employee count above 10 per operation is unusual and likely a data entry error
+- Negative employee count is impossible and indicates corrupted data
+- Standard values above 100 are suspicious and likely unit errors (e.g., hours vs. minutes confusion)
+
+SQL TIPS FOR THIS TABLE:
+- Use TRY_CAST(Standard_Value_PLPO_VGW01 AS DOUBLE) for numeric comparisons (stored as text from Excel)
+- Use TRY_CAST(Number_of_employees_PLPO_ANZMA AS DOUBLE) for employee count comparisons
+- Use COALESCE(TRY_CAST(col AS DOUBLE), 0) to treat NULL as zero
+- Use UPPER(COALESCE(Operation_short_text_PLPO_LTXA1, '')) LIKE '%ENDPRUEFUNG%' to detect final inspection (covers both ü and ue spellings)
+- Use UPPER(COALESCE(Operation_short_text_PLPO_LTXA1, '')) LIKE '%ENDPRÜFUNG%' as second check for German umlaut spelling
+- Group by Group_PLPO_PLNNR for routing-group-level analysis
+- Group by Object_ID_PLPO_ARBID for work-center-level analysis

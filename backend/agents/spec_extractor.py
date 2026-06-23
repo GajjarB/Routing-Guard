@@ -40,11 +40,15 @@ FIELD_HINTS: list[dict[str, str]] = [
     {"table": "routing", "field": "Number_of_employees_PLPO_ANZMA", "means": "employee / worker count on a routing operation"},
     {"table": "routing", "field": "Object_ID_PLPO_ARBID", "means": "work center / object id of a routing operation"},
     {"table": "routing", "field": "Base_Quantity_PLPO_BMSCH", "means": "routing base quantity"},
-    {"table": "routing", "field": "Standard_Value_PLPO_VGW01", "means": "standard value / machine or labor time"},
-    {"table": "routing", "field": "Operation_short_text_PLPO_LTXA1", "means": "operation text (e.g. ENDPRUEFUNG / final inspection)"},
-    {"table": "bom", "field": "Component_Quantity_STPO_MENGE", "means": "BOM component quantity"},
+    {"table": "routing", "field": "Standard_Value_PLPO_VGW01", "means": "standard value 1 — machine or labor time (use for high-value or zero checks)"},
+    {"table": "routing", "field": "Standard_Value_PLPO_VGW02", "means": "standard value 2 — run time"},
+    {"table": "routing", "field": "Standard_Value_PLPO_VGW03", "means": "standard value 3 — teardown time"},
+    {"table": "routing", "field": "Operation_short_text_PLPO_LTXA1", "means": "operation text (e.g. ENDPRUEFUNG / final inspection) — use is_missing to check blank"},
+    {"table": "bom", "field": "Component_Quantity_STPO_MENGE", "means": "BOM component quantity (use is_zero, is_negative, or greater_than)"},
     {"table": "bom", "field": "Component_UoM_STPO_MEINS", "means": "BOM component unit of measure"},
-    {"table": "bom", "field": "Component_Scrap__STPO_AUSCH", "means": "BOM component scrap percentage"},
+    {"table": "bom", "field": "Component_Scrap__STPO_AUSCH", "means": "BOM component scrap percentage (AUSCH) — use greater_than or is_negative"},
+    {"table": "bom", "field": "Operation_Scrap_in__STPO_AVOAU", "means": "BOM operation scrap percentage (AVOAU) — additional loss during operation"},
+    {"table": "bom", "field": "Component_STPO_IDNRK", "means": "BOM component material number — use is_missing to find blank entries"},
 ]
 
 _SYSTEM_PROMPT = (
@@ -52,12 +56,15 @@ _SYSTEM_PROMPT = (
     "STRICT JSON spec. You never write SQL. Output ONLY a JSON object with keys: "
     "table (routing|bom), field (exact column name from the field list), "
     "operator (one of: is_missing, is_zero, is_negative, is_nonpositive, "
-    "greater_than, less_than, final_inspection_no_workload, inconsistent_across), "
+    "greater_than, less_than, final_inspection_no_workload, inconsistent_across, "
+    "all_standard_times_zero_nonfinal), "
     "value (number, only for greater_than/less_than), group_field (column, only "
     "for inconsistent_across), severity (critical|warning), intent (short text). "
     "For final inspection / ENDPRUEFUNG with no workers or time, use operator "
-    "final_inspection_no_workload on table routing. Choose field strictly from "
-    "the provided field list."
+    "final_inspection_no_workload on table routing. "
+    "For non-final-inspection operations with all three standard values (VGW01/02/03) "
+    "equal to zero, use operator all_standard_times_zero_nonfinal on table routing (no field needed). "
+    "Choose field strictly from the provided field list."
 )
 
 
@@ -142,42 +149,118 @@ def _mentions_zero(lowered: str) -> bool:
     return re.search(r"(?<![\d.])0(?![\d.])", lowered) is not None
 
 
-def _keyword_spec(lowered: str) -> dict[str, Any] | None:
+def _keyword_spec(lowered: str) -> dict[str, Any] | None:  # noqa: C901
     final_inspection = _has(lowered, "final inspection", "endprüfung", "endpruefung", "endprufung")
     employee = _has(lowered, "employee", "worker", "labor", "labour", "anzma")
     time = _has(lowered, "time", "machine time", "standard value", "vgw")
     work_center = _has(lowered, "work center", "work centre", "arbpl", "arbid")
     base_quantity = _has(lowered, "base quantity", "bmsch")
     component_quantity = _has(lowered, "component quantity", "bom quantity", "stpo_menge", "menge")
-    scrap = _has(lowered, "scrap", "ausch", "avoau")
+    # Separate component scrap (AUSCH) from operation scrap (AVOAU) so they route to the right field.
+    op_scrap = _has(lowered, "operation scrap", "avoau", "op scrap", "operational scrap")
+    comp_scrap = _has(lowered, "scrap", "ausch") and not op_scrap
+    scrap = op_scrap or comp_scrap  # generic "scrap" catch-all for legacy paths
     unit = _has(lowered, "unit", "uom", "meins")
+    component_number = _has(lowered, "component number", "component material number", "idnrk", "component id")
+    op_text = _has(lowered, "operation text", "operation short text", "ltxa1", "operation description")
     zero_or_missing = _mentions_zero(lowered)
     negative = _has(lowered, "negative", "below zero", "less than zero", "< 0")
     inconsistent = _has(lowered, "inconsistent", "inconsistency", "differ", "different across", "varies", "vary", "mismatch", "not consistent")
 
-    # Inconsistency across a grouping field (operator inconsistent_across).
+    # Generic threshold helpers
+    _gt = lambda *terms: _has(lowered, *terms)
+    gt_100 = _gt("greater than 100", "above 100", "more than 100", "exceeds 100", "> 100")
+    gt_50  = _gt("greater than 50",  "above 50",  "more than 50",  "exceeds 50",  "> 50",  "percent is greater")
+    gt_25  = _gt("greater than 25",  "above 25",  "more than 25",  "exceeds 25",  "> 25")
+    gt_10  = _gt("greater than 10",  "above 10",  "more than 10",  "exceeds 10",  "> 10")
+    gt_10000 = _gt("greater than 10000", "above 10000", "more than 10000", "exceeds 10000", "> 10000")
+    gt_1000  = _gt("greater than 1000",  "above 1000",  "more than 1000",  "exceeds 1000",  "> 1000")
+
+    # ── Inconsistency across a grouping field ─────────────────────────────────
     if inconsistent:
         if employee and work_center:
             return {"table": "routing", "field": "Number_of_employees_PLPO_ANZMA", "group_field": "Object_ID_PLPO_ARBID", "operator": "inconsistent_across", "severity": "warning"}
         if base_quantity:
             return {"table": "routing", "field": "Base_Quantity_PLPO_BMSCH", "group_field": "Group_PLPO_PLNNR", "operator": "inconsistent_across", "severity": "warning"}
 
-    if final_inspection and (employee or time):
+    # ── Routing checks ────────────────────────────────────────────────────────
+    # Only route to final_inspection_no_workload when the text is ABOUT a final inspection
+    # operation — not when it says "excluding final inspection" (non_final=True in that case).
+    if final_inspection and not non_final and (employee or time):
         return {"table": "routing", "operator": "final_inspection_no_workload", "severity": "critical"}
+
+    vgw_all_zero = _has(lowered, "all three standard", "all standard value", "vgw01", "vgw02", "vgw03",
+                        "standard times zero", "standard values zero")
+    non_final = _has(lowered, "not a final", "not final", "non-final", "non final", "excluding final", "is not a final")
+    if vgw_all_zero and (zero_or_missing or non_final):
+        return {"table": "routing", "operator": "all_standard_times_zero_nonfinal", "severity": "warning"}
+
+    # Standard value VGW01 threshold — only when a single VGW field is mentioned
+    vgw_single = _has(lowered, "vgw01", "standard value 1", "standard value vgw01", "machine time") and not vgw_all_zero
+    if time and (gt_100 or gt_50) and not scrap and not employee:
+        val = 100.0 if gt_100 else 50.0
+        return {"table": "routing", "field": "Standard_Value_PLPO_VGW01", "operator": "greater_than", "value": val, "severity": "warning"}
+    if vgw_single and (gt_100 or gt_50):
+        val = 100.0 if gt_100 else 50.0
+        return {"table": "routing", "field": "Standard_Value_PLPO_VGW01", "operator": "greater_than", "value": val, "severity": "warning"}
+
     if work_center and zero_or_missing:
         return {"table": "routing", "field": "Object_ID_PLPO_ARBID", "operator": "is_missing", "severity": "critical"}
     if base_quantity and zero_or_missing:
         return {"table": "routing", "field": "Base_Quantity_PLPO_BMSCH", "operator": "is_nonpositive", "severity": "warning"}
+
+    # Operation text missing
+    if op_text and zero_or_missing:
+        return {"table": "routing", "field": "Operation_short_text_PLPO_LTXA1", "operator": "is_missing", "severity": "warning"}
+
+    # Employee count checks — most specific first
+    if employee and negative:
+        return {"table": "routing", "field": "Number_of_employees_PLPO_ANZMA", "operator": "is_negative", "severity": "critical"}
+    if employee and gt_10:
+        return {"table": "routing", "field": "Number_of_employees_PLPO_ANZMA", "operator": "greater_than", "value": 10.0, "severity": "warning"}
+    if employee and zero_or_missing:
+        return {"table": "routing", "field": "Number_of_employees_PLPO_ANZMA", "operator": "is_nonpositive", "severity": "warning"}
+
+    # ── BOM checks ────────────────────────────────────────────────────────────
+    # Component quantity — threshold checks before zero/negative
     if component_quantity and negative:
         return {"table": "bom", "field": "Component_Quantity_STPO_MENGE", "operator": "is_negative", "severity": "critical"}
     if component_quantity and zero_or_missing:
         return {"table": "bom", "field": "Component_Quantity_STPO_MENGE", "operator": "is_zero", "severity": "critical"}
-    if scrap and zero_or_missing:
-        return {"table": "bom", "field": "Component_Scrap__STPO_AUSCH", "operator": "is_zero", "severity": "warning"}
+    if component_quantity and gt_10000:
+        return {"table": "bom", "field": "Component_Quantity_STPO_MENGE", "operator": "greater_than", "value": 10000.0, "severity": "warning"}
+    if component_quantity and gt_1000:
+        return {"table": "bom", "field": "Component_Quantity_STPO_MENGE", "operator": "greater_than", "value": 1000.0, "severity": "warning"}
+
+    # Operation scrap (AVOAU) — must come before generic scrap checks
+    if op_scrap:
+        if negative:
+            return {"table": "bom", "field": "Operation_Scrap_in__STPO_AVOAU", "operator": "is_negative", "severity": "critical"}
+        if gt_50:
+            return {"table": "bom", "field": "Operation_Scrap_in__STPO_AVOAU", "operator": "greater_than", "value": 50.0, "severity": "warning"}
+        if gt_25:
+            return {"table": "bom", "field": "Operation_Scrap_in__STPO_AVOAU", "operator": "greater_than", "value": 25.0, "severity": "warning"}
+        if zero_or_missing:
+            return {"table": "bom", "field": "Operation_Scrap_in__STPO_AVOAU", "operator": "is_zero", "severity": "warning"}
+
+    # Component scrap (AUSCH) — threshold checks ordered most-specific first
+    if comp_scrap or (scrap and not op_scrap):
+        if negative:
+            return {"table": "bom", "field": "Component_Scrap__STPO_AUSCH", "operator": "is_negative", "severity": "critical"}
+        if gt_50:
+            return {"table": "bom", "field": "Component_Scrap__STPO_AUSCH", "operator": "greater_than", "value": 50.0, "severity": "warning"}
+        if gt_25:
+            return {"table": "bom", "field": "Component_Scrap__STPO_AUSCH", "operator": "greater_than", "value": 25.0, "severity": "warning"}
+        if zero_or_missing:
+            return {"table": "bom", "field": "Component_Scrap__STPO_AUSCH", "operator": "is_zero", "severity": "warning"}
+
     if unit and zero_or_missing:
         return {"table": "bom", "field": "Component_UoM_STPO_MEINS", "operator": "is_missing", "severity": "critical"}
-    if employee and (zero_or_missing or negative):
-        return {"table": "routing", "field": "Number_of_employees_PLPO_ANZMA", "operator": "is_nonpositive", "severity": "warning"}
+
+    # Component number (IDNRK) missing
+    if component_number and zero_or_missing:
+        return {"table": "bom", "field": "Component_STPO_IDNRK", "operator": "is_missing", "severity": "critical"}
+
     return None
 
 
