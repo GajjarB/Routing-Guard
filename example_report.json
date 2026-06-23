@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-06-16T15:45:16.522698+00:00",
+  "generated_at": "2026-06-23T19:46:51.395304+00:00",
   "summary": {
-    "total": 31,
-    "critical": 8,
-    "warning": 23
+    "total": 38,
+    "critical": 7,
+    "warning": 31
   },
   "issues": [
     {
@@ -755,6 +755,172 @@
       }
     },
     {
+      "rule_id": "ROUTING_NO_ACTIVITY_TYPES",
+      "rule_name": "Routing operation has no activity types",
+      "severity": "warning",
+      "material": 501009160,
+      "material_number": 501009160,
+      "routing_or_bom": 50297784,
+      "routing_group": 50297784,
+      "operation_or_component": 60,
+      "operation_number": 60,
+      "bom_component": 60,
+      "wrong_value": "LAR01=NULL, LAR02=NULL, LAR03=NULL",
+      "expected_logic": "Operations assigned to a work center should have at least one activity type configured.",
+      "source_sap_table": "PLPO",
+      "source_sap_field": "LAR01-03",
+      "business_explanation": "Without activity types, the work center cannot post costs, making production order settlement incomplete.",
+      "recommended_action": "Configure activity types on the work center or routing operation in CA02/CR02.",
+      "source_fields": [
+        "Activity_Type_PLPO_LAR01",
+        "Activity_Type_PLPO_LAR02",
+        "Activity_Type_PLPO_LAR03"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
+      "context_text": 10000416,
+      "raw": {
+        "material": 501009160,
+        "routing_or_bom": 50297784,
+        "operation_or_component": 60,
+        "context_text": 10000416,
+        "source_field": "Activity_Type_PLPO_LAR01-03",
+        "wrong_value": "LAR01=NULL, LAR02=NULL, LAR03=NULL"
+      }
+    },
+    {
+      "rule_id": "ROUTING_NO_ACTIVITY_TYPES",
+      "rule_name": "Routing operation has no activity types",
+      "severity": "warning",
+      "material": 501009160,
+      "material_number": 501009160,
+      "routing_or_bom": 50005359,
+      "routing_group": 50005359,
+      "operation_or_component": 60,
+      "operation_number": 60,
+      "bom_component": 60,
+      "wrong_value": "LAR01=NULL, LAR02=NULL, LAR03=NULL",
+      "expected_logic": "Operations assigned to a work center should have at least one activity type configured.",
+      "source_sap_table": "PLPO",
+      "source_sap_field": "LAR01-03",
+      "business_explanation": "Without activity types, the work center cannot post costs, making production order settlement incomplete.",
+      "recommended_action": "Configure activity types on the work center or routing operation in CA02/CR02.",
+      "source_fields": [
+        "Activity_Type_PLPO_LAR01",
+        "Activity_Type_PLPO_LAR02",
+        "Activity_Type_PLPO_LAR03"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
+      "context_text": 10000416,
+      "raw": {
+        "material": 501009160,
+        "routing_or_bom": 50005359,
+        "operation_or_component": 60,
+        "context_text": 10000416,
+        "source_field": "Activity_Type_PLPO_LAR01-03",
+        "wrong_value": "LAR01=NULL, LAR02=NULL, LAR03=NULL"
+      }
+    },
+    {
+      "rule_id": "ROUTING_NO_ACTIVITY_TYPES",
+      "rule_name": "Routing operation has no activity types",
+      "severity": "warning",
+      "material": 501206880,
+      "material_number": 501206880,
+      "routing_or_bom": 50247389,
+      "routing_group": 50247389,
+      "operation_or_component": 50,
+      "operation_number": 50,
+      "bom_component": 50,
+      "wrong_value": "LAR01=NULL, LAR02=NULL, LAR03=NULL",
+      "expected_logic": "Operations assigned to a work center should have at least one activity type configured.",
+      "source_sap_table": "PLPO",
+      "source_sap_field": "LAR01-03",
+      "business_explanation": "Without activity types, the work center cannot post costs, making production order settlement incomplete.",
+      "recommended_action": "Configure activity types on the work center or routing operation in CA02/CR02.",
+      "source_fields": [
+        "Activity_Type_PLPO_LAR01",
+        "Activity_Type_PLPO_LAR02",
+        "Activity_Type_PLPO_LAR03"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
+      "context_text": 10000416,
+      "raw": {
+        "material": 501206880,
+        "routing_or_bom": 50247389,
+        "operation_or_component": 50,
+        "context_text": 10000416,
+        "source_field": "Activity_Type_PLPO_LAR01-03",
+        "wrong_value": "LAR01=NULL, LAR02=NULL, LAR03=NULL"
+      }
+    },
+    {
+      "rule_id": "ROUTING_DUPLICATE_ACTIVITY_NUMBER",
+      "rule_name": "Routing duplicate activity number",
+      "severity": "critical",
+      "material": 501009160,
+      "material_number": 501009160,
+      "routing_or_bom": 50005359,
+      "routing_group": 50005359,
+      "operation_or_component": 50,
+      "operation_number": 50,
+      "bom_component": 50,
+      "wrong_value": "Activity 50 appears 2 times in group",
+      "expected_logic": "Each activity number must be unique within a routing group.",
+      "source_sap_table": "PLPO",
+      "source_sap_field": "PLNNR",
+      "business_explanation": "Duplicate activity numbers cause SAP to sequence operations incorrectly, breaking production orders.",
+      "recommended_action": "Remove or renumber the duplicate operation in routing maintenance (CA02).",
+      "source_fields": [
+        "Activity_PLPO_VORNR",
+        "Group_PLPO_PLNNR"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
+      "context_text": "",
+      "raw": {
+        "material": 501009160,
+        "routing_or_bom": 50005359,
+        "operation_or_component": 50,
+        "source_field": "Group_PLPO_PLNNR / Activity_PLPO_VORNR",
+        "wrong_value": "Activity 50 appears 2 times in group"
+      }
+    },
+    {
+      "rule_id": "ROUTING_DUPLICATE_ACTIVITY_NUMBER",
+      "rule_name": "Routing duplicate activity number",
+      "severity": "critical",
+      "material": 501009160,
+      "material_number": 501009160,
+      "routing_or_bom": 50005359,
+      "routing_group": 50005359,
+      "operation_or_component": 50,
+      "operation_number": 50,
+      "bom_component": 50,
+      "wrong_value": "Activity 50 appears 2 times in group",
+      "expected_logic": "Each activity number must be unique within a routing group.",
+      "source_sap_table": "PLPO",
+      "source_sap_field": "PLNNR",
+      "business_explanation": "Duplicate activity numbers cause SAP to sequence operations incorrectly, breaking production orders.",
+      "recommended_action": "Remove or renumber the duplicate operation in routing maintenance (CA02).",
+      "source_fields": [
+        "Activity_PLPO_VORNR",
+        "Group_PLPO_PLNNR"
+      ],
+      "confidence": "high",
+      "automation_risk": "low",
+      "context_text": "",
+      "raw": {
+        "material": 501009160,
+        "routing_or_bom": 50005359,
+        "operation_or_component": 50,
+        "source_field": "Group_PLPO_PLNNR / Activity_PLPO_VORNR",
+        "wrong_value": "Activity 50 appears 2 times in group"
+      }
+    },
+    {
       "rule_id": "AGENT_ROUTING_EMPLOYEE_COUNT_MISSING",
       "rule_name": "Agent routing employee count missing",
       "severity": "warning",
@@ -979,70 +1145,25 @@
       }
     },
     {
-      "rule_id": "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_422B8186",
-      "rule_name": "NL final inspection workload check",
-      "severity": "critical",
-      "material": 501009160,
-      "material_number": 501009160,
-      "routing_or_bom": 50297784,
-      "routing_group": 50297784,
-      "operation_or_component": 60,
-      "operation_number": 60,
-      "bom_component": "",
-      "wrong_value": "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0",
-      "expected_logic": "Final inspection operations should have positive employees or standard time.",
-      "source_sap_table": "PLPO",
-      "source_sap_field": "ANZMA",
-      "business_explanation": "Final inspection without labor or time can understate capacity, cost, and inspection effort.",
-      "recommended_action": "Review final inspection operation in routing maintenance and maintain employee count or standard values.",
-      "source_fields": [
-        "Material_MAPL_MATNR",
-        "Group_PLPO_PLNNR",
-        "Activity_PLPO_VORNR",
-        "Operation_short_text_PLPO_LTXA1",
-        "Number_of_employees_PLPO_ANZMA",
-        "Standard_Value_PLPO_VGW01",
-        "Standard_Value_PLPO_VGW02",
-        "Standard_Value_PLPO_VGW03"
-      ],
-      "confidence": "medium",
-      "automation_risk": "medium",
-      "context_text": "",
-      "raw": {
-        "material": 501009160,
-        "routing_group": 50297784,
-        "operation_number": 60,
-        "bom_component": "",
-        "wrong_value": "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0",
-        "source_field": "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01-03"
-      }
-    },
-    {
-      "rule_id": "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_422B8186",
-      "rule_name": "NL final inspection workload check",
-      "severity": "critical",
+      "rule_id": "NL_FIND_WORK_CENTERS_WHERE_THE_EMPLOYEE_COUNT_IS_82B7A310",
+      "rule_name": "NL Find work centers where the employee count is inconsistent across different r",
+      "severity": "warning",
       "material": 501009160,
       "material_number": 501009160,
       "routing_or_bom": 50005359,
       "routing_group": 50005359,
-      "operation_or_component": 60,
-      "operation_number": 60,
+      "operation_or_component": 30,
+      "operation_number": 30,
       "bom_component": "",
-      "wrong_value": "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0",
-      "expected_logic": "Final inspection operations should have positive employees or standard time.",
+      "wrong_value": "1.0",
+      "expected_logic": "All rows sharing a Object_ID_PLPO_ARBID should agree on Number_of_employees_PLPO_ANZMA.",
       "source_sap_table": "PLPO",
       "source_sap_field": "ANZMA",
-      "business_explanation": "Final inspection without labor or time can understate capacity, cost, and inspection effort.",
-      "recommended_action": "Review final inspection operation in routing maintenance and maintain employee count or standard values.",
+      "business_explanation": "Same Object_ID_PLPO_ARBID carrying different Number_of_employees_PLPO_ANZMA values makes planning unreliable.",
+      "recommended_action": "Reconcile the inconsistent values through governed SAP maintenance.",
       "source_fields": [
-        "Material_MAPL_MATNR",
-        "Group_PLPO_PLNNR",
-        "Activity_PLPO_VORNR",
-        "Operation_short_text_PLPO_LTXA1",
         "Number_of_employees_PLPO_ANZMA",
-        "Standard_Value_PLPO_VGW01",
-        "Standard_Value_PLPO_VGW02",
-        "Standard_Value_PLPO_VGW03"
+        "Object_ID_PLPO_ARBID"
       ],
       "confidence": "medium",
       "automation_risk": "medium",
@@ -1050,38 +1171,131 @@
       "raw": {
         "material": 501009160,
         "routing_group": 50005359,
-        "operation_number": 60,
+        "operation_number": 30,
         "bom_component": "",
-        "wrong_value": "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0",
-        "source_field": "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01-03"
+        "wrong_value": "1.0",
+        "source_field": "Number_of_employees_PLPO_ANZMA"
       }
     },
     {
-      "rule_id": "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_422B8186",
-      "rule_name": "NL final inspection workload check",
-      "severity": "critical",
+      "rule_id": "NL_FIND_WORK_CENTERS_WHERE_THE_EMPLOYEE_COUNT_IS_82B7A310",
+      "rule_name": "NL Find work centers where the employee count is inconsistent across different r",
+      "severity": "warning",
+      "material": 501009160,
+      "material_number": 501009160,
+      "routing_or_bom": 50297784,
+      "routing_group": 50297784,
+      "operation_or_component": 30,
+      "operation_number": 30,
+      "bom_component": "",
+      "wrong_value": "0.05",
+      "expected_logic": "All rows sharing a Object_ID_PLPO_ARBID should agree on Number_of_employees_PLPO_ANZMA.",
+      "source_sap_table": "PLPO",
+      "source_sap_field": "ANZMA",
+      "business_explanation": "Same Object_ID_PLPO_ARBID carrying different Number_of_employees_PLPO_ANZMA values makes planning unreliable.",
+      "recommended_action": "Reconcile the inconsistent values through governed SAP maintenance.",
+      "source_fields": [
+        "Number_of_employees_PLPO_ANZMA",
+        "Object_ID_PLPO_ARBID"
+      ],
+      "confidence": "medium",
+      "automation_risk": "medium",
+      "context_text": "",
+      "raw": {
+        "material": 501009160,
+        "routing_group": 50297784,
+        "operation_number": 30,
+        "bom_component": "",
+        "wrong_value": "0.05",
+        "source_field": "Number_of_employees_PLPO_ANZMA"
+      }
+    },
+    {
+      "rule_id": "NL_FIND_WORK_CENTERS_WHERE_THE_EMPLOYEE_COUNT_IS_82B7A310",
+      "rule_name": "NL Find work centers where the employee count is inconsistent across different r",
+      "severity": "warning",
+      "material": 501009160,
+      "material_number": 501009160,
+      "routing_or_bom": 50297784,
+      "routing_group": 50297784,
+      "operation_or_component": 40,
+      "operation_number": 40,
+      "bom_component": "",
+      "wrong_value": "1.15",
+      "expected_logic": "All rows sharing a Object_ID_PLPO_ARBID should agree on Number_of_employees_PLPO_ANZMA.",
+      "source_sap_table": "PLPO",
+      "source_sap_field": "ANZMA",
+      "business_explanation": "Same Object_ID_PLPO_ARBID carrying different Number_of_employees_PLPO_ANZMA values makes planning unreliable.",
+      "recommended_action": "Reconcile the inconsistent values through governed SAP maintenance.",
+      "source_fields": [
+        "Number_of_employees_PLPO_ANZMA",
+        "Object_ID_PLPO_ARBID"
+      ],
+      "confidence": "medium",
+      "automation_risk": "medium",
+      "context_text": "",
+      "raw": {
+        "material": 501009160,
+        "routing_group": 50297784,
+        "operation_number": 40,
+        "bom_component": "",
+        "wrong_value": "1.15",
+        "source_field": "Number_of_employees_PLPO_ANZMA"
+      }
+    },
+    {
+      "rule_id": "NL_FIND_WORK_CENTERS_WHERE_THE_EMPLOYEE_COUNT_IS_82B7A310",
+      "rule_name": "NL Find work centers where the employee count is inconsistent across different r",
+      "severity": "warning",
+      "material": 501009160,
+      "material_number": 501009160,
+      "routing_or_bom": 50005359,
+      "routing_group": 50005359,
+      "operation_or_component": 40,
+      "operation_number": 40,
+      "bom_component": "",
+      "wrong_value": "1.0",
+      "expected_logic": "All rows sharing a Object_ID_PLPO_ARBID should agree on Number_of_employees_PLPO_ANZMA.",
+      "source_sap_table": "PLPO",
+      "source_sap_field": "ANZMA",
+      "business_explanation": "Same Object_ID_PLPO_ARBID carrying different Number_of_employees_PLPO_ANZMA values makes planning unreliable.",
+      "recommended_action": "Reconcile the inconsistent values through governed SAP maintenance.",
+      "source_fields": [
+        "Number_of_employees_PLPO_ANZMA",
+        "Object_ID_PLPO_ARBID"
+      ],
+      "confidence": "medium",
+      "automation_risk": "medium",
+      "context_text": "",
+      "raw": {
+        "material": 501009160,
+        "routing_group": 50005359,
+        "operation_number": 40,
+        "bom_component": "",
+        "wrong_value": "1.0",
+        "source_field": "Number_of_employees_PLPO_ANZMA"
+      }
+    },
+    {
+      "rule_id": "NL_FIND_WORK_CENTERS_WHERE_THE_EMPLOYEE_COUNT_IS_82B7A310",
+      "rule_name": "NL Find work centers where the employee count is inconsistent across different r",
+      "severity": "warning",
       "material": 501206880,
       "material_number": 501206880,
       "routing_or_bom": 50247389,
       "routing_group": 50247389,
-      "operation_or_component": 50,
-      "operation_number": 50,
+      "operation_or_component": 20,
+      "operation_number": 20,
       "bom_component": "",
-      "wrong_value": "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0",
-      "expected_logic": "Final inspection operations should have positive employees or standard time.",
+      "wrong_value": "0.05",
+      "expected_logic": "All rows sharing a Object_ID_PLPO_ARBID should agree on Number_of_employees_PLPO_ANZMA.",
       "source_sap_table": "PLPO",
       "source_sap_field": "ANZMA",
-      "business_explanation": "Final inspection without labor or time can understate capacity, cost, and inspection effort.",
-      "recommended_action": "Review final inspection operation in routing maintenance and maintain employee count or standard values.",
+      "business_explanation": "Same Object_ID_PLPO_ARBID carrying different Number_of_employees_PLPO_ANZMA values makes planning unreliable.",
+      "recommended_action": "Reconcile the inconsistent values through governed SAP maintenance.",
       "source_fields": [
-        "Material_MAPL_MATNR",
-        "Group_PLPO_PLNNR",
-        "Activity_PLPO_VORNR",
-        "Operation_short_text_PLPO_LTXA1",
         "Number_of_employees_PLPO_ANZMA",
-        "Standard_Value_PLPO_VGW01",
-        "Standard_Value_PLPO_VGW02",
-        "Standard_Value_PLPO_VGW03"
+        "Object_ID_PLPO_ARBID"
       ],
       "confidence": "medium",
       "automation_risk": "medium",
@@ -1089,10 +1303,10 @@
       "raw": {
         "material": 501206880,
         "routing_group": 50247389,
-        "operation_number": 50,
+        "operation_number": 20,
         "bom_component": "",
-        "wrong_value": "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0",
-        "source_field": "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01-03"
+        "wrong_value": "0.05",
+        "source_field": "Number_of_employees_PLPO_ANZMA"
       }
     }
   ],
@@ -1855,6 +2069,176 @@
         }
       }
     ],
+    "ROUTING_NO_ACTIVITY_TYPES": [
+      {
+        "rule_id": "ROUTING_NO_ACTIVITY_TYPES",
+        "rule_name": "Routing operation has no activity types",
+        "severity": "warning",
+        "material": 501009160,
+        "material_number": 501009160,
+        "routing_or_bom": 50297784,
+        "routing_group": 50297784,
+        "operation_or_component": 60,
+        "operation_number": 60,
+        "bom_component": 60,
+        "wrong_value": "LAR01=NULL, LAR02=NULL, LAR03=NULL",
+        "expected_logic": "Operations assigned to a work center should have at least one activity type configured.",
+        "source_sap_table": "PLPO",
+        "source_sap_field": "LAR01-03",
+        "business_explanation": "Without activity types, the work center cannot post costs, making production order settlement incomplete.",
+        "recommended_action": "Configure activity types on the work center or routing operation in CA02/CR02.",
+        "source_fields": [
+          "Activity_Type_PLPO_LAR01",
+          "Activity_Type_PLPO_LAR02",
+          "Activity_Type_PLPO_LAR03"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
+        "context_text": 10000416,
+        "raw": {
+          "material": 501009160,
+          "routing_or_bom": 50297784,
+          "operation_or_component": 60,
+          "context_text": 10000416,
+          "source_field": "Activity_Type_PLPO_LAR01-03",
+          "wrong_value": "LAR01=NULL, LAR02=NULL, LAR03=NULL"
+        }
+      },
+      {
+        "rule_id": "ROUTING_NO_ACTIVITY_TYPES",
+        "rule_name": "Routing operation has no activity types",
+        "severity": "warning",
+        "material": 501009160,
+        "material_number": 501009160,
+        "routing_or_bom": 50005359,
+        "routing_group": 50005359,
+        "operation_or_component": 60,
+        "operation_number": 60,
+        "bom_component": 60,
+        "wrong_value": "LAR01=NULL, LAR02=NULL, LAR03=NULL",
+        "expected_logic": "Operations assigned to a work center should have at least one activity type configured.",
+        "source_sap_table": "PLPO",
+        "source_sap_field": "LAR01-03",
+        "business_explanation": "Without activity types, the work center cannot post costs, making production order settlement incomplete.",
+        "recommended_action": "Configure activity types on the work center or routing operation in CA02/CR02.",
+        "source_fields": [
+          "Activity_Type_PLPO_LAR01",
+          "Activity_Type_PLPO_LAR02",
+          "Activity_Type_PLPO_LAR03"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
+        "context_text": 10000416,
+        "raw": {
+          "material": 501009160,
+          "routing_or_bom": 50005359,
+          "operation_or_component": 60,
+          "context_text": 10000416,
+          "source_field": "Activity_Type_PLPO_LAR01-03",
+          "wrong_value": "LAR01=NULL, LAR02=NULL, LAR03=NULL"
+        }
+      },
+      {
+        "rule_id": "ROUTING_NO_ACTIVITY_TYPES",
+        "rule_name": "Routing operation has no activity types",
+        "severity": "warning",
+        "material": 501206880,
+        "material_number": 501206880,
+        "routing_or_bom": 50247389,
+        "routing_group": 50247389,
+        "operation_or_component": 50,
+        "operation_number": 50,
+        "bom_component": 50,
+        "wrong_value": "LAR01=NULL, LAR02=NULL, LAR03=NULL",
+        "expected_logic": "Operations assigned to a work center should have at least one activity type configured.",
+        "source_sap_table": "PLPO",
+        "source_sap_field": "LAR01-03",
+        "business_explanation": "Without activity types, the work center cannot post costs, making production order settlement incomplete.",
+        "recommended_action": "Configure activity types on the work center or routing operation in CA02/CR02.",
+        "source_fields": [
+          "Activity_Type_PLPO_LAR01",
+          "Activity_Type_PLPO_LAR02",
+          "Activity_Type_PLPO_LAR03"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
+        "context_text": 10000416,
+        "raw": {
+          "material": 501206880,
+          "routing_or_bom": 50247389,
+          "operation_or_component": 50,
+          "context_text": 10000416,
+          "source_field": "Activity_Type_PLPO_LAR01-03",
+          "wrong_value": "LAR01=NULL, LAR02=NULL, LAR03=NULL"
+        }
+      }
+    ],
+    "ROUTING_DUPLICATE_ACTIVITY_NUMBER": [
+      {
+        "rule_id": "ROUTING_DUPLICATE_ACTIVITY_NUMBER",
+        "rule_name": "Routing duplicate activity number",
+        "severity": "critical",
+        "material": 501009160,
+        "material_number": 501009160,
+        "routing_or_bom": 50005359,
+        "routing_group": 50005359,
+        "operation_or_component": 50,
+        "operation_number": 50,
+        "bom_component": 50,
+        "wrong_value": "Activity 50 appears 2 times in group",
+        "expected_logic": "Each activity number must be unique within a routing group.",
+        "source_sap_table": "PLPO",
+        "source_sap_field": "PLNNR",
+        "business_explanation": "Duplicate activity numbers cause SAP to sequence operations incorrectly, breaking production orders.",
+        "recommended_action": "Remove or renumber the duplicate operation in routing maintenance (CA02).",
+        "source_fields": [
+          "Activity_PLPO_VORNR",
+          "Group_PLPO_PLNNR"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
+        "context_text": "",
+        "raw": {
+          "material": 501009160,
+          "routing_or_bom": 50005359,
+          "operation_or_component": 50,
+          "source_field": "Group_PLPO_PLNNR / Activity_PLPO_VORNR",
+          "wrong_value": "Activity 50 appears 2 times in group"
+        }
+      },
+      {
+        "rule_id": "ROUTING_DUPLICATE_ACTIVITY_NUMBER",
+        "rule_name": "Routing duplicate activity number",
+        "severity": "critical",
+        "material": 501009160,
+        "material_number": 501009160,
+        "routing_or_bom": 50005359,
+        "routing_group": 50005359,
+        "operation_or_component": 50,
+        "operation_number": 50,
+        "bom_component": 50,
+        "wrong_value": "Activity 50 appears 2 times in group",
+        "expected_logic": "Each activity number must be unique within a routing group.",
+        "source_sap_table": "PLPO",
+        "source_sap_field": "PLNNR",
+        "business_explanation": "Duplicate activity numbers cause SAP to sequence operations incorrectly, breaking production orders.",
+        "recommended_action": "Remove or renumber the duplicate operation in routing maintenance (CA02).",
+        "source_fields": [
+          "Activity_PLPO_VORNR",
+          "Group_PLPO_PLNNR"
+        ],
+        "confidence": "high",
+        "automation_risk": "low",
+        "context_text": "",
+        "raw": {
+          "material": 501009160,
+          "routing_or_bom": 50005359,
+          "operation_or_component": 50,
+          "source_field": "Group_PLPO_PLNNR / Activity_PLPO_VORNR",
+          "wrong_value": "Activity 50 appears 2 times in group"
+        }
+      }
+    ],
     "AGENT_ROUTING_EMPLOYEE_COUNT_MISSING": [
       {
         "rule_id": "AGENT_ROUTING_EMPLOYEE_COUNT_MISSING",
@@ -2083,72 +2467,27 @@
         }
       }
     ],
-    "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_422B8186": [
+    "NL_FIND_WORK_CENTERS_WHERE_THE_EMPLOYEE_COUNT_IS_82B7A310": [
       {
-        "rule_id": "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_422B8186",
-        "rule_name": "NL final inspection workload check",
-        "severity": "critical",
-        "material": 501009160,
-        "material_number": 501009160,
-        "routing_or_bom": 50297784,
-        "routing_group": 50297784,
-        "operation_or_component": 60,
-        "operation_number": 60,
-        "bom_component": "",
-        "wrong_value": "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0",
-        "expected_logic": "Final inspection operations should have positive employees or standard time.",
-        "source_sap_table": "PLPO",
-        "source_sap_field": "ANZMA",
-        "business_explanation": "Final inspection without labor or time can understate capacity, cost, and inspection effort.",
-        "recommended_action": "Review final inspection operation in routing maintenance and maintain employee count or standard values.",
-        "source_fields": [
-          "Material_MAPL_MATNR",
-          "Group_PLPO_PLNNR",
-          "Activity_PLPO_VORNR",
-          "Operation_short_text_PLPO_LTXA1",
-          "Number_of_employees_PLPO_ANZMA",
-          "Standard_Value_PLPO_VGW01",
-          "Standard_Value_PLPO_VGW02",
-          "Standard_Value_PLPO_VGW03"
-        ],
-        "confidence": "medium",
-        "automation_risk": "medium",
-        "context_text": "",
-        "raw": {
-          "material": 501009160,
-          "routing_group": 50297784,
-          "operation_number": 60,
-          "bom_component": "",
-          "wrong_value": "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0",
-          "source_field": "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01-03"
-        }
-      },
-      {
-        "rule_id": "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_422B8186",
-        "rule_name": "NL final inspection workload check",
-        "severity": "critical",
+        "rule_id": "NL_FIND_WORK_CENTERS_WHERE_THE_EMPLOYEE_COUNT_IS_82B7A310",
+        "rule_name": "NL Find work centers where the employee count is inconsistent across different r",
+        "severity": "warning",
         "material": 501009160,
         "material_number": 501009160,
         "routing_or_bom": 50005359,
         "routing_group": 50005359,
-        "operation_or_component": 60,
-        "operation_number": 60,
+        "operation_or_component": 30,
+        "operation_number": 30,
         "bom_component": "",
-        "wrong_value": "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0",
-        "expected_logic": "Final inspection operations should have positive employees or standard time.",
+        "wrong_value": "1.0",
+        "expected_logic": "All rows sharing a Object_ID_PLPO_ARBID should agree on Number_of_employees_PLPO_ANZMA.",
         "source_sap_table": "PLPO",
         "source_sap_field": "ANZMA",
-        "business_explanation": "Final inspection without labor or time can understate capacity, cost, and inspection effort.",
-        "recommended_action": "Review final inspection operation in routing maintenance and maintain employee count or standard values.",
+        "business_explanation": "Same Object_ID_PLPO_ARBID carrying different Number_of_employees_PLPO_ANZMA values makes planning unreliable.",
+        "recommended_action": "Reconcile the inconsistent values through governed SAP maintenance.",
         "source_fields": [
-          "Material_MAPL_MATNR",
-          "Group_PLPO_PLNNR",
-          "Activity_PLPO_VORNR",
-          "Operation_short_text_PLPO_LTXA1",
           "Number_of_employees_PLPO_ANZMA",
-          "Standard_Value_PLPO_VGW01",
-          "Standard_Value_PLPO_VGW02",
-          "Standard_Value_PLPO_VGW03"
+          "Object_ID_PLPO_ARBID"
         ],
         "confidence": "medium",
         "automation_risk": "medium",
@@ -2156,38 +2495,131 @@
         "raw": {
           "material": 501009160,
           "routing_group": 50005359,
-          "operation_number": 60,
+          "operation_number": 30,
           "bom_component": "",
-          "wrong_value": "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0",
-          "source_field": "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01-03"
+          "wrong_value": "1.0",
+          "source_field": "Number_of_employees_PLPO_ANZMA"
         }
       },
       {
-        "rule_id": "NL_FIND_ROUTING_OPERATIONS_WHERE_FINAL_INSPECTION_HAS_ZERO_422B8186",
-        "rule_name": "NL final inspection workload check",
-        "severity": "critical",
+        "rule_id": "NL_FIND_WORK_CENTERS_WHERE_THE_EMPLOYEE_COUNT_IS_82B7A310",
+        "rule_name": "NL Find work centers where the employee count is inconsistent across different r",
+        "severity": "warning",
+        "material": 501009160,
+        "material_number": 501009160,
+        "routing_or_bom": 50297784,
+        "routing_group": 50297784,
+        "operation_or_component": 30,
+        "operation_number": 30,
+        "bom_component": "",
+        "wrong_value": "0.05",
+        "expected_logic": "All rows sharing a Object_ID_PLPO_ARBID should agree on Number_of_employees_PLPO_ANZMA.",
+        "source_sap_table": "PLPO",
+        "source_sap_field": "ANZMA",
+        "business_explanation": "Same Object_ID_PLPO_ARBID carrying different Number_of_employees_PLPO_ANZMA values makes planning unreliable.",
+        "recommended_action": "Reconcile the inconsistent values through governed SAP maintenance.",
+        "source_fields": [
+          "Number_of_employees_PLPO_ANZMA",
+          "Object_ID_PLPO_ARBID"
+        ],
+        "confidence": "medium",
+        "automation_risk": "medium",
+        "context_text": "",
+        "raw": {
+          "material": 501009160,
+          "routing_group": 50297784,
+          "operation_number": 30,
+          "bom_component": "",
+          "wrong_value": "0.05",
+          "source_field": "Number_of_employees_PLPO_ANZMA"
+        }
+      },
+      {
+        "rule_id": "NL_FIND_WORK_CENTERS_WHERE_THE_EMPLOYEE_COUNT_IS_82B7A310",
+        "rule_name": "NL Find work centers where the employee count is inconsistent across different r",
+        "severity": "warning",
+        "material": 501009160,
+        "material_number": 501009160,
+        "routing_or_bom": 50297784,
+        "routing_group": 50297784,
+        "operation_or_component": 40,
+        "operation_number": 40,
+        "bom_component": "",
+        "wrong_value": "1.15",
+        "expected_logic": "All rows sharing a Object_ID_PLPO_ARBID should agree on Number_of_employees_PLPO_ANZMA.",
+        "source_sap_table": "PLPO",
+        "source_sap_field": "ANZMA",
+        "business_explanation": "Same Object_ID_PLPO_ARBID carrying different Number_of_employees_PLPO_ANZMA values makes planning unreliable.",
+        "recommended_action": "Reconcile the inconsistent values through governed SAP maintenance.",
+        "source_fields": [
+          "Number_of_employees_PLPO_ANZMA",
+          "Object_ID_PLPO_ARBID"
+        ],
+        "confidence": "medium",
+        "automation_risk": "medium",
+        "context_text": "",
+        "raw": {
+          "material": 501009160,
+          "routing_group": 50297784,
+          "operation_number": 40,
+          "bom_component": "",
+          "wrong_value": "1.15",
+          "source_field": "Number_of_employees_PLPO_ANZMA"
+        }
+      },
+      {
+        "rule_id": "NL_FIND_WORK_CENTERS_WHERE_THE_EMPLOYEE_COUNT_IS_82B7A310",
+        "rule_name": "NL Find work centers where the employee count is inconsistent across different r",
+        "severity": "warning",
+        "material": 501009160,
+        "material_number": 501009160,
+        "routing_or_bom": 50005359,
+        "routing_group": 50005359,
+        "operation_or_component": 40,
+        "operation_number": 40,
+        "bom_component": "",
+        "wrong_value": "1.0",
+        "expected_logic": "All rows sharing a Object_ID_PLPO_ARBID should agree on Number_of_employees_PLPO_ANZMA.",
+        "source_sap_table": "PLPO",
+        "source_sap_field": "ANZMA",
+        "business_explanation": "Same Object_ID_PLPO_ARBID carrying different Number_of_employees_PLPO_ANZMA values makes planning unreliable.",
+        "recommended_action": "Reconcile the inconsistent values through governed SAP maintenance.",
+        "source_fields": [
+          "Number_of_employees_PLPO_ANZMA",
+          "Object_ID_PLPO_ARBID"
+        ],
+        "confidence": "medium",
+        "automation_risk": "medium",
+        "context_text": "",
+        "raw": {
+          "material": 501009160,
+          "routing_group": 50005359,
+          "operation_number": 40,
+          "bom_component": "",
+          "wrong_value": "1.0",
+          "source_field": "Number_of_employees_PLPO_ANZMA"
+        }
+      },
+      {
+        "rule_id": "NL_FIND_WORK_CENTERS_WHERE_THE_EMPLOYEE_COUNT_IS_82B7A310",
+        "rule_name": "NL Find work centers where the employee count is inconsistent across different r",
+        "severity": "warning",
         "material": 501206880,
         "material_number": 501206880,
         "routing_or_bom": 50247389,
         "routing_group": 50247389,
-        "operation_or_component": 50,
-        "operation_number": 50,
+        "operation_or_component": 20,
+        "operation_number": 20,
         "bom_component": "",
-        "wrong_value": "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0",
-        "expected_logic": "Final inspection operations should have positive employees or standard time.",
+        "wrong_value": "0.05",
+        "expected_logic": "All rows sharing a Object_ID_PLPO_ARBID should agree on Number_of_employees_PLPO_ANZMA.",
         "source_sap_table": "PLPO",
         "source_sap_field": "ANZMA",
-        "business_explanation": "Final inspection without labor or time can understate capacity, cost, and inspection effort.",
-        "recommended_action": "Review final inspection operation in routing maintenance and maintain employee count or standard values.",
+        "business_explanation": "Same Object_ID_PLPO_ARBID carrying different Number_of_employees_PLPO_ANZMA values makes planning unreliable.",
+        "recommended_action": "Reconcile the inconsistent values through governed SAP maintenance.",
         "source_fields": [
-          "Material_MAPL_MATNR",
-          "Group_PLPO_PLNNR",
-          "Activity_PLPO_VORNR",
-          "Operation_short_text_PLPO_LTXA1",
           "Number_of_employees_PLPO_ANZMA",
-          "Standard_Value_PLPO_VGW01",
-          "Standard_Value_PLPO_VGW02",
-          "Standard_Value_PLPO_VGW03"
+          "Object_ID_PLPO_ARBID"
         ],
         "confidence": "medium",
         "automation_risk": "medium",
@@ -2195,10 +2627,10 @@
         "raw": {
           "material": 501206880,
           "routing_group": 50247389,
-          "operation_number": 50,
+          "operation_number": 20,
           "bom_component": "",
-          "wrong_value": "Employees=0.0, VGW01=0, VGW02=0.0, VGW03=0",
-          "source_field": "Number_of_employees_PLPO_ANZMA / Standard_Value_PLPO_VGW01-03"
+          "wrong_value": "0.05",
+          "source_field": "Number_of_employees_PLPO_ANZMA"
         }
       }
     ]
