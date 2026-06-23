@@ -468,10 +468,15 @@ function CreateRule({ onCreated }) {
     try {
       await api(`/rules/${result.rule_id}/activate`, { method: "POST" });
       setResult((prev) => ({ ...prev, status: "active" }));
-      // Auto-run all validations so the new rule appears in Results immediately
-      await api("/run-all", { method: "POST" });
+      // Always reload rules/governance so UI reflects the activation.
       await onCreated();
-      setApproveMsg("Rule activated and results updated — check the Results tab.");
+      // Run all validations so the new rule appears in Results immediately.
+      try {
+        await api("/run-all", { method: "POST" });
+        setApproveMsg("Rule activated and results updated — check the Results tab.");
+      } catch {
+        setApproveMsg("Rule activated. Run validation manually to see results.");
+      }
     } catch (e) {
       setLocalError(e.message);
     } finally {
@@ -502,7 +507,7 @@ function CreateRule({ onCreated }) {
             </button>
           ))}
         </div>
-        <label className="fieldLabel" htmlFor="sampleDropdown" style={{ marginTop: 14, marginBottom: 4 }}>Or pick from 25 sample test cases</label>
+        <label className="fieldLabel" htmlFor="sampleDropdown" style={{ marginTop: 14, marginBottom: 4 }}>Or pick from 24 sample test cases</label>
         <select
           id="sampleDropdown"
           defaultValue=""
@@ -1128,8 +1133,14 @@ function Rules({ rules }) {
 }
 
 function Results({ issues }) {
-  const exportCsv = () => {
-    window.location.href = `${API}/report/export`;
+  const exportCsv = async () => {
+    try {
+      const res = await fetch(`${API}/report/export`, { headers: authHeaders() });
+      const text = await res.text();
+      downloadFile("routing_guard_report.csv", text, "text/csv");
+    } catch (e) {
+      alert("CSV export failed: " + e.message);
+    }
   };
   const exportJson = () => {
     downloadFile("routing_guard_issues.json", JSON.stringify(issues, null, 2), "application/json");

@@ -1447,6 +1447,12 @@ async def upload(routing: UploadFile | None = File(None), bom: UploadFile | None
     return {"loaded": loaded}
 
 
+@app.get("/health")
+def health() -> dict[str, Any]:
+    """Simple liveness probe."""
+    return {"status": "ok", "app": "Routing Guard"}
+
+
 @app.get("/schema")
 def schema() -> dict[str, Any]:
     ensure_data_loaded()
