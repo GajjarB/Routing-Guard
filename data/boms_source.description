@@ -1,0 +1,85 @@
+These come from SAP's Bill of Materials (BOM) module. Four core BOM tables:
+
+MAST — Material BOM Assignment
+Links materials to their BOMs (the manufacturing equivalent of MAPL for routings). Key fields:
+MATNR — Material number
+STLNR — BOM number (the actual BOM document)
+STLAL — Alternative BOM (a material can have multiple BOMs)
+STLAN — BOM usage (e.g., production, engineering, costing)
+WERKS — Plant
+LOSVN / LOSBS — Lot size range (from/to) — determines which BOM applies at which production quantity
+
+STKO — BOM Header
+One record per BOM header, analogous to PLKO for routings. Key fields:
+STLNR — BOM number
+STLTY — BOM category (M=material, E=equipment, etc.)
+STLST — BOM status (active, inactive, etc.)
+DATUV / VALIDTO — Valid from / to date
+BMEIN / BMENG — Base unit of measure and base quantity (e.g., "1 PC")
+BOMVERSN / VERSNST — BOM version and its status
+LKENZ / LOEKZ — Deletion indicator / deletion flag
+
+STAS — BOM Item Selection
+Connector table between header and items, controlling which items are valid (analogous to PLAS for routings). Key fields:
+STLNR — BOM number
+STLKN — Item node (internal BOM item identifier)
+DATUV — Valid from date
+IDPOS / IDVAR — Item group and component variant (used in variant configuration)
+
+STPO — BOM Items (the main content)
+One record per component in the BOM. The richest table. Key fields:
+Identity
+IDNRK — Component material number (the child part)
+POSNR — Item number (line number in the BOM)
+POSTP — Item category (L=stock item, N=non-stock, T=text, R=variable-size, etc.)
+Quantities
+MENGE — Component quantity
+MEINS — Unit of measure
+FMENG — Fixed quantity flag (doesn't scale with order quantity)
+AUSCH / AVOAU — Component scrap % / operation scrap %
+NETAU — Net scrap indicator
+Relevancy flags (what the component is used for)
+SANFE — Production relevant
+SANKA — Costing relevant
+SANIN — Plant maintenance relevant
+RVREL — Sales relevant
+SANKO — Engineering relevant
+Procurement
+PSWRK — Issuing plant
+EKGRP — Purchasing group
+EKORG — Purchasing organization
+LIFNR / LIFZT — Vendor / delivery time
+BEIKZ — Material provision indicator (own, external, consignment)
+Alternative items
+ALPOS / ALPGR / ALPST / ALPRF — Alternative item, group, strategy, and priority (used when multiple components can fulfill the same role)
+EWAHR — Usage probability (e.g., 70% chance this alternative is used)
+Follow-up / discontinuation
+NFMAT / NFGRP / KZNFP — Follow-up material, group, and indicator
+NFEAG — Discontinuation group
+Variable-size items (for materials cut to size like sheet metal, cables)
+ROANZ / ROMS1-3 / ROMEI / ROMEN / RFORM — Number of pieces, dimensions, size unit, quantity, formula key
+Document links
+DOKAR / DOKNR / DOKVR / DOKTL — Linked document (type, number, version, part)
+Validity
+DATUV — Valid from
+VALIDTO / ECNTO — Valid-to date and change number to
+General Patterns
+ANDAT / ANNAM — Created on / by
+AEDAT / AENAM — Changed on / by
+AENNR — Engineering change number (ECN) that triggered the change
+LKENZ — Deletion indicator (soft delete)
+ALEKZ — ALE indicator (for IDoc distribution across systems)
+GUIDX — Change status GUID (for tracking)
+
+How These Tables Relate
+MAST  →  links Material to BOM
+STKO  →  BOM Header
+STAS  →  selects which Items are valid
+STPO  →  Items (components, quantities, scrap, relevancy)
+Together they answer: "What is the product made of?" — which components go into the product, in what quantities, with what scrap allowances, and for which purposes (production, costing, sales, etc.) — as opposed to the routing tables which answer "How is the product made?"
+
+
+MAST — Material BOM Assignment. Links a material number to its Bill of Materials. Key fields: material (MATNR), plant (WERKS), BOM number (STLNR), alternative BOM (STLAL), BOM usage (STLAN, e.g. production vs engineering), and valid lot size range (LOSVN/LOSBS). Join to STKO/STAS/STPO via STLNR.
+STKO — BOM Header. One record per BOM, holding header-level metadata. Key fields: BOM number (STLNR), BOM category (STLTY), status (STLST), base quantity and unit (BMENG/BMEIN), validity dates (DATUV/VALIDTO), and version info (BOMVERSN). Join to MAST via STLNR.
+STAS — BOM Item Selection. Controls which BOM items are valid for a given date and change number. Acts as a bridge between STKO and STPO. Key fields: BOM number (STLNR), item node (STLKN), valid from (DATUV). Filter on LKENZ (deletion indicator) to exclude deleted items.
+STPO — BOM Items. The core BOM content table — one row per component. Key fields: component material (IDNRK), item number (POSNR), item category (POSTP), quantity (MENGE/MEINS), scrap percentages (AUSCH/AVOAU), relevancy flags for production/costing/sales/PM (SANFE/SANKA/RVREL/SANIN), alternative item group and probability (ALPGR/EWAHR), validity dates (DATUV/VALIDTO), and issuing plant (PSWRK). Join to STAS via STLNR + STLKN.

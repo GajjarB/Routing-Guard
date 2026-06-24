@@ -1,0 +1,134 @@
+A table containing SAP Bill of Materials (BOM) information for Wieland manufacturing.
+Combined from four core SAP BOM tables: MAST, STKO, STAS, STPO.
+
+SAP TABLE CONTEXT:
+- MAST: Material BOM Assignment — links materials to their BOMs (analogous to MAPL for routings)
+- STKO: BOM Header — one record per BOM, holds header-level metadata (analogous to PLKO)
+- STAS: BOM Item Selection — controls which items are valid (date/change-number filtered, analogous to PLAS)
+- STPO: BOM Items — one record per component, the richest and most important table
+
+These tables answer: "What is the product made of?" — components, quantities, scrap, relevancy — vs routings which answer "How is the product made?"
+
+ACTUAL DUCKDB COLUMN TYPES FOR KEY COLUMNS:
+Numeric (BIGINT/DOUBLE) — compare directly, never apply UPPER/TRIM:
+- Material_MAST_MATNR → BIGINT (parent product material number)
+- Bill_of_Material_MAST_STLNR → BIGINT (BOM number in assignment table)
+- Bill_of_Material_STKO_STLNR → BIGINT (BOM number in header table)
+- Bill_of_Material_STPO_STLNR → BIGINT (BOM number in items table — use this most often)
+- Alternative_BOM_MAST_STLAL → BIGINT (alternative BOM: 1=default, 2=second alternative, etc.)
+- Alternative_BOM_STKO_STLAL → BIGINT
+- BOM_Usage_MAST_STLAN → BIGINT (1=production, 2=engineering, 5=costing)
+- Plant_MAST_WERKS → BIGINT
+- BOM_Status_STKO_STLST → BIGINT (1=active, 2=inactive)
+- Base_quantity_STKO_BMENG → BIGINT (BOM base quantity, usually 1)
+- Component_STPO_IDNRK → BIGINT (component material number)
+- Item_Number_STPO_POSNR → BIGINT (line item number in BOM)
+- Component_Quantity_STPO_MENGE → DOUBLE (component quantity, numeric — compare directly)
+- Component_Scrap__STPO_AUSCH → BIGINT (component scrap %: 5 means 5%)
+- Operation_Scrap_in__STPO_AVOAU → BIGINT (operation scrap %: compare directly)
+- Usage_Probability_STPO_EWAHR → BIGINT (probability % for alternative items)
+- Delivery_time_days__STPO_LIFZT → BIGINT
+- From_Lot_Size_MAST_LOSVN → BIGINT
+- To_Lot_Size_MAST_LOSBS → BIGINT
+
+Text (VARCHAR) — use UPPER(TRIM(COALESCE(col, ''))) for string comparisons:
+- Component_UoM_STPO_MEINS → VARCHAR (unit of measure: 'KG', 'PC', 'M', 'L', 'ST', etc.)
+- Item_category_STPO_POSTP → VARCHAR ('L'=stock item, 'N'=non-stock, 'T'=text item, 'R'=variable-size)
+- Production_relevant_STPO_SANFE → VARCHAR ('X'=relevant, blank/NULL=not relevant)
+- Plant_maintenance_STPO_SANIN → VARCHAR ('X'=relevant, blank/NULL=not relevant)
+- Relevancy_to_costing_STPO_SANKA → VARCHAR ('X'=relevant, blank/NULL=not relevant)
+- BOM_category_STPO_STLTY → VARCHAR
+- Base_Unit_of_Measure_STKO_BMEIN → VARCHAR (BOM base unit of measure)
+- Material_Description_E_MAKT_MAKTX_MAST → VARCHAR (English material description)
+- Material_Description_D_MAKT_MAKTX_MAST → VARCHAR (German material description)
+- Material_and_Material_Description_MAST → VARCHAR (combined)
+- BOM_category_STKO_STLTY → VARCHAR
+
+Timestamps (TIMESTAMP_NS / TIMESTAMP):
+- Valid_From_STKO_DATUV, Valid_to_STKO_VALIDTO
+- Valid_From_STPO_DATUV, Valid_to_STPO_VALIDTO
+- Created_On_MAST_ANDAT, Created_On_STKO_ANDAT, Created_On_STPO_ANDAT
+
+KEY FIELDS AND MEANINGS:
+
+MAST — Material BOM Assignment (links material to BOM):
+- Material_MAST_MATNR — Finished product material number (BIGINT)
+- Bill_of_Material_MAST_STLNR — BOM number (BIGINT, join to STKO/STPO via this)
+- Alternative_BOM_MAST_STLAL — Alternative BOM number (BIGINT: 1=default production BOM)
+- BOM_Usage_MAST_STLAN — BOM usage (BIGINT: 1=production, 2=engineering, 3=universal, 5=costing)
+- Plant_MAST_WERKS — Plant (BIGINT)
+- From_Lot_Size_MAST_LOSVN — Minimum lot size (BIGINT, determines which BOM applies)
+- To_Lot_Size_MAST_LOSBS — Maximum lot size (BIGINT)
+- Material_Description_E_MAKT_MAKTX_MAST — English material description (VARCHAR)
+- Material_Description_D_MAKT_MAKTX_MAST — German material description (VARCHAR)
+
+STKO — BOM Header (one record per BOM):
+- Bill_of_Material_STKO_STLNR — BOM number (BIGINT)
+- Alternative_BOM_STKO_STLAL — Alternative BOM (BIGINT)
+- BOM_Status_STKO_STLST — BOM status (BIGINT: 1=active, 2=inactive)
+- Base_quantity_STKO_BMENG — Base quantity (BIGINT: usually 1)
+- Base_Unit_of_Measure_STKO_BMEIN — Base unit of measure (VARCHAR: 'PC', 'KG', etc.)
+- Valid_From_STKO_DATUV — Valid from date (TIMESTAMP_NS)
+- Valid_to_STKO_VALIDTO — Valid to date (TIMESTAMP)
+
+STPO — BOM Items (main content, one row per component — most important for analysis):
+- Bill_of_Material_STPO_STLNR — BOM number (BIGINT, links to MAST/STKO)
+- Component_STPO_IDNRK — Component material number / child part (BIGINT)
+- Item_Number_STPO_POSNR — Line item number within the BOM (BIGINT: 10, 20, 30...)
+- Item_category_STPO_POSTP — Item category (VARCHAR: 'L'=stock item, 'N'=non-stock, 'T'=text, 'R'=variable-size)
+- Component_Quantity_STPO_MENGE — Quantity of component required per base quantity (DOUBLE, numeric)
+- Component_UoM_STPO_MEINS — Unit of measure for the quantity (VARCHAR: 'KG', 'PC', 'M', 'L')
+- Component_Scrap__STPO_AUSCH — Component scrap percentage (BIGINT: 5 means 5% extra material ordered)
+- Operation_Scrap_in__STPO_AVOAU — Operation scrap percentage (BIGINT: additional loss during operation)
+- Fixed_Quantity_STPO_FMENG — Fixed quantity flag (DOUBLE: 1=does not scale with order size)
+- Net_Scrap_Indicator_STPO_NETAU — Net scrap indicator (DOUBLE)
+- Production_relevant_STPO_SANFE — Production relevant (VARCHAR: 'X'=yes, blank=no)
+- Plant_maintenance_STPO_SANIN — Plant maintenance relevant (VARCHAR: 'X'=yes, blank=no)
+- Relevancy_to_costing_STPO_SANKA — Costing relevant (VARCHAR: 'X'=yes, blank=no)
+- Deletion_Indicator_STPO_LKENZ — Deletion indicator (DOUBLE: non-NULL/non-zero means soft-deleted)
+- Usage_Probability_STPO_EWAHR — Usage probability for alternative items (BIGINT: 70 means 70%)
+- AltItemGroup_STPO_ALPGR — Alternative item group (DOUBLE: links alternative components)
+
+CRITICAL COLUMN DISAMBIGUATION (how to map business terms to column names):
+- "BOM number" / "bill of materials" → Bill_of_Material_STPO_STLNR (in items, use most often) or Bill_of_Material_MAST_STLNR
+- "material" / "parent material" / "finished product" → Material_MAST_MATNR (BIGINT)
+- "material description" → Material_Description_E_MAKT_MAKTX_MAST (VARCHAR, English)
+- "component" / "child material" / "raw material" → Component_STPO_IDNRK (BIGINT)
+- "quantity" / "component quantity" → Component_Quantity_STPO_MENGE (DOUBLE, numeric)
+- "unit of measure" / "UoM" → Component_UoM_STPO_MEINS (VARCHAR)
+- "scrap" / "component scrap" → Component_Scrap__STPO_AUSCH (BIGINT, %)
+- "operation scrap" → Operation_Scrap_in__STPO_AVOAU (BIGINT, %)
+- "item number" / "position" / "line" → Item_Number_STPO_POSNR (BIGINT)
+- "item category" / "stock item" / "text item" → Item_category_STPO_POSTP (VARCHAR)
+- "BOM status" / "active BOM" → BOM_Status_STKO_STLST (BIGINT: 1=active, 2=inactive)
+- "base quantity" → Base_quantity_STKO_BMENG (BIGINT)
+- "plant" → Plant_MAST_WERKS (BIGINT)
+- "production relevant" → Production_relevant_STPO_SANFE (VARCHAR: 'X'=yes)
+- "costing relevant" → Relevancy_to_costing_STPO_SANKA (VARCHAR: 'X'=yes)
+- "alternative BOM" → Alternative_BOM_MAST_STLAL (BIGINT)
+- "fixed quantity" → Fixed_Quantity_STPO_FMENG (DOUBLE: 1=fixed)
+- "circular reference" → Component_STPO_IDNRK = Material_MAST_MATNR
+
+COMMON VALIDATION ISSUES AND BUSINESS LOGIC:
+- Component_Quantity_STPO_MENGE must never be negative or zero for stock items (POSTP='L')
+- Component_UoM_STPO_MEINS must never be blank for any component
+- Component_Scrap__STPO_AUSCH values above 100 are data entry errors (cannot exceed 100%)
+- Operation_Scrap_in__STPO_AVOAU values above 50% are suspicious; above 100% are errors
+- The same component (IDNRK) should not appear twice in the same BOM (STLNR) under normal circumstances (duplicate component)
+- Text items (POSTP='T') legitimately have zero quantity — exclude from quantity checks
+- A BOM component must never equal the parent material (IDNRK = MATNR) — circular reference crash
+- Combined scrap (AUSCH + AVOAU) above 75% almost certainly indicates a data quality error
+- Negative scrap values (AUSCH < 0 or AVOAU < 0) are physically impossible
+
+SQL TIPS — CRITICAL FOR CORRECT QUERIES:
+- BIGINT/DOUBLE columns are natively numeric — compare DIRECTLY: Component_Quantity_STPO_MENGE > 0, Component_Scrap__STPO_AUSCH > 50
+- NEVER apply UPPER(), TRIM(), LIKE, or string functions to BIGINT/DOUBLE columns
+- For NULL-safe numeric zero check: COALESCE(Component_Quantity_STPO_MENGE, 0) = 0
+- For scrap zero check: COALESCE(Component_Scrap__STPO_AUSCH, 0) = 0 (BIGINT, no TRY_CAST needed)
+- For unit of measure blank check: UPPER(TRIM(COALESCE(Component_UoM_STPO_MEINS, ''))) = ''
+- For item category filter: Item_category_STPO_POSTP = 'L' (stock items)
+- For production-relevant filter: Production_relevant_STPO_SANFE = 'X'
+- For circular reference: Component_STPO_IDNRK = Material_MAST_MATNR (both BIGINT, compare directly)
+- Join on Bill_of_Material_STPO_STLNR to group by BOM or link to MAST/STKO
+- Scrap is stored as integer percentage: 5 means 5%, so > 50 means above 50%
+- Component_Quantity_STPO_MENGE is DOUBLE — compare like: Component_Quantity_STPO_MENGE < 0 (no TRY_CAST needed)

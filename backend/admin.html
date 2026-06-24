@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Routing Guard — Admin</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #f8fafc;
+      color: #0f172a;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+
+    /* ── Header ─────────────────────────────────────────────────────────── */
+    header {
+      background: #1e293b;
+      border-bottom: 1px solid #0f172a;
+      padding: 0 1.5rem;
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      height: 54px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.18);
+    }
+    header h1 {
+      font-size: 1rem;
+      font-weight: 700;
+      color: #f1f5f9;
+      letter-spacing: -0.01em;
+    }
+    header h1 span { color: #60a5fa; }
+    .badge {
+      padding: 2px 9px;
+      border-radius: 20px;
+      font-size: 0.68rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .badge-mock    { background: #334155; color: #94a3b8; }
+    .badge-db      { background: #1e3a5f; color: #93c5fd; border: 1px solid #2563eb; }
+    .badge-llm-ok  { background: #14532d; color: #86efac; border: 1px solid #16a34a; }
+    .badge-llm-off { background: #334155; color: #94a3b8; }
+    .spacer { flex: 1; }
+    #last-updated { font-size: 0.72rem; color: #64748b; }
+    .run-btn {
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      padding: 0.4rem 1rem;
+      border-radius: 6px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, box-shadow 0.15s;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.2);
+    }
+    .run-btn:hover:not(:disabled) { background: #1d4ed8; box-shadow: 0 2px 6px rgba(37,99,235,0.35); }
+    .run-btn:disabled { background: #bfdbfe; color: #93c5fd; cursor: not-allowed; box-shadow: none; }
+
+    /* ── Stats bar ───────────────────────────────────────────────────────── */
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      background: #ffffff;
+      border-bottom: 1px solid #e2e8f0;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+    }
+    .stat {
+      padding: 0.85rem 1.5rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      border-right: 1px solid #e2e8f0;
+    }
+    .stat:last-child { border-right: none; }
+    .stat-label {
+      font-size: 0.68rem;
+      color: #64748b;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      font-weight: 500;
+      margin-bottom: 0.3rem;
+    }
+    .stat-value { font-size: 1.6rem; font-weight: 700; color: #0f172a; }
+    .stat-value.c-green  { color: #16a34a; }
+    .stat-value.c-red    { color: #dc2626; }
+    .stat-value.c-yellow { color: #d97706; }
+
+    /* ── Main layout ─────────────────────────────────────────────────────── */
+    .main {
+      display: grid;
+      grid-template-columns: 420px 1fr;
+      height: calc(100vh - 122px);
+      overflow: hidden;
+    }
+
+    /* ── Left panel (run history) ────────────────────────────────────────── */
+    .side-panel {
+      border-right: 1px solid #e2e8f0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background: #ffffff;
+    }
+    .panel-header {
+      background: #f8fafc;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 0.55rem 1rem;
+      font-size: 0.7rem;
+      color: #64748b;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-shrink: 0;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .dot.live { background: #16a34a; animation: pulse 2s ease-in-out infinite; }
+    .dot.dead { background: #dc2626; }
+    .dot.idle { background: #cbd5e1; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+    .history-scroll { overflow-y: auto; flex: 1; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+    thead th {
+      background: #f8fafc;
+      padding: 0.5rem 0.85rem;
+      text-align: left;
+      color: #64748b;
+      font-weight: 600;
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      border-bottom: 1px solid #e2e8f0;
+      position: sticky;
+      top: 0;
+      z-index: 1;
+    }
+    tbody td {
+      padding: 0.55rem 0.85rem;
+      border-bottom: 1px solid #f1f5f9;
+      vertical-align: middle;
+      color: #0f172a;
+    }
+    tbody tr:hover td { background: #f8fafc; }
+    .c-green  { color: #16a34a; }
+    .c-yellow { color: #d97706; }
+    .c-red    { color: #dc2626; }
+    .c-dim    { color: #64748b; }
+
+    /* ── Right panel (log stream) ────────────────────────────────────────── */
+    .log-panel-wrap {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background: #f8fafc;
+    }
+    .log-stream {
+      flex: 1;
+      overflow-y: auto;
+      font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', Menlo, monospace;
+      font-size: 0.76rem;
+      line-height: 1.6;
+      background: #f1f5f9;
+      padding: 0.35rem 0;
+      border-top: none;
+    }
+    .log-entry {
+      display: flex;
+      gap: 0.65rem;
+      padding: 0.15rem 1.1rem;
+    }
+    .log-entry:hover { background: #e2e8f0; }
+    .log-ts    { color: #94a3b8; min-width: 60px; flex-shrink: 0; }
+    .log-lvl   { min-width: 40px; flex-shrink: 0; font-weight: 700; }
+    .lvl-info  { color: #2563eb; }
+    .lvl-ok    { color: #16a34a; }
+    .lvl-warn  { color: #d97706; }
+    .lvl-error { color: #dc2626; }
+    .log-msg   { color: #1e293b; flex: 1; word-break: break-word; }
+    .log-meta  { color: #94a3b8; font-size: 0.7rem; }
+
+    .empty-state {
+      color: #94a3b8;
+      padding: 3rem 1rem;
+      text-align: center;
+      font-size: 0.83rem;
+    }
+
+    /* ── Scrollbar styling ───────────────────────────────────────────────── */
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Routing Guard <span>Admin</span></h1>
+  <span id="ds-badge" class="badge badge-mock">—</span>
+  <span id="llm-badge" class="badge badge-llm-off">LLM —</span>
+  <span class="spacer"></span>
+  <span id="last-updated"></span>
+  <button class="run-btn" id="run-btn" onclick="runAll()">Run All Rules</button>
+</header>
+
+<div class="stats">
+  <div class="stat">
+    <div class="stat-label">Total Rules</div>
+    <div class="stat-value" id="s-total">—</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">Active</div>
+    <div class="stat-value c-green" id="s-active">—</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">Critical Rules</div>
+    <div class="stat-value c-red" id="s-critical">—</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">Warning Rules</div>
+    <div class="stat-value c-yellow" id="s-warning">—</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">Last Run Issues</div>
+    <div class="stat-value" id="s-issues">—</div>
+  </div>
+</div>
+
+<div class="main">
+  <!-- Left: run history -->
+  <div class="side-panel">
+    <div class="panel-header">Run History</div>
+    <div class="history-scroll" id="history-panel">
+      <div class="empty-state">No runs yet — click "Run All Rules"</div>
+    </div>
+  </div>
+
+  <!-- Right: live log stream -->
+  <div class="log-panel-wrap">
+    <div class="panel-header">
+      <span class="dot idle" id="stream-dot"></span>
+      Live Log Stream
+    </div>
+    <div class="log-stream" id="log-stream">
+      <div class="empty-state">Connecting to event stream…</div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const API_KEY = document.cookie.split(';').map(c => c.trim()).find(c => c.startsWith('api_key='))?.split('=')[1] || 'claude-sonnet-4-6';
+
+  // ── Stats ────────────────────────────────────────────────────────────────
+  async function loadStats() {
+    try {
+      const r = await fetch('/api/admin/stats');
+      if (!r.ok) return;
+      const d = await r.json();
+
+      // Data source badge
+      const dsBadge = document.getElementById('ds-badge');
+      if (d.data_source === 'databricks') {
+        dsBadge.textContent = 'Databricks';
+        dsBadge.className = 'badge badge-db';
+      } else {
+        dsBadge.textContent = 'Mock DuckDB';
+        dsBadge.className = 'badge badge-mock';
+      }
+
+      // LLM badge
+      const llmBadge = document.getElementById('llm-badge');
+      if (d.llm && d.llm.configured) {
+        const model = (d.llm.model || '').split('/').pop().slice(0, 22);
+        llmBadge.textContent = 'LLM ' + model;
+        llmBadge.className = 'badge badge-llm-ok';
+      } else {
+        llmBadge.textContent = 'LLM off';
+        llmBadge.className = 'badge badge-llm-off';
+      }
+
+      // Stats
+      const rc = d.rule_counts || {};
+      document.getElementById('s-total').textContent    = rc.total   ?? '—';
+      document.getElementById('s-active').textContent   = rc.active  ?? '—';
+      document.getElementById('s-critical').textContent = rc.critical ?? '—';
+      document.getElementById('s-warning').textContent  = rc.warning  ?? '—';
+
+      if (d.last_run) {
+        const el = document.getElementById('s-issues');
+        el.textContent = d.last_run.total_issues;
+        el.className = 'stat-value ' + (d.last_run.critical > 0 ? 'c-red' : d.last_run.total_issues > 0 ? 'c-yellow' : 'c-green');
+      }
+
+      document.getElementById('last-updated').textContent = 'Updated ' + new Date().toLocaleTimeString();
+
+      renderHistory(d.run_history || []);
+    } catch (e) {
+      console.error('Stats error', e);
+    }
+  }
+
+  // ── Run history ──────────────────────────────────────────────────────────
+  function renderHistory(history) {
+    const el = document.getElementById('history-panel');
+    if (!history.length) {
+      el.innerHTML = '<div class="empty-state">No runs yet — click "Run All Rules"</div>';
+      return;
+    }
+    const rows = [...history].reverse().map(h => {
+      const d = new Date(h.ts);
+      const issueClass = h.critical > 0 ? 'c-red' : h.total_issues > 0 ? 'c-yellow' : 'c-green';
+      return `<tr>
+        <td class="c-dim">${d.toLocaleDateString()}<br><span style="font-size:0.7rem">${d.toLocaleTimeString()}</span></td>
+        <td>${h.rules_run}</td>
+        <td class="${issueClass}">${h.total_issues}</td>
+        <td class="c-red">${h.critical}</td>
+        <td class="c-yellow">${h.warning}</td>
+      </tr>`;
+    }).join('');
+    el.innerHTML = `<table>
+      <thead><tr>
+        <th>Time</th><th>Rules</th><th>Issues</th><th>Crit</th><th>Warn</th>
+      </tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+  }
+
+  // ── Log stream (SSE) ─────────────────────────────────────────────────────
+  let autoScroll = true;
+
+  function esc(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function renderEntry(entry) {
+    const meta = Object.entries(entry)
+      .filter(([k]) => !['ts', 'level', 'msg', 'seq'].includes(k))
+      .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
+      .join(' ');
+    return `<div class="log-entry">
+      <span class="log-ts">${esc(entry.ts)}</span>
+      <span class="log-lvl lvl-${esc(entry.level)}">${esc(entry.level.toUpperCase())}</span>
+      <span class="log-msg">${esc(entry.msg)}${meta ? ' <span class="log-meta">' + esc(meta) + '</span>' : ''}</span>
+    </div>`;
+  }
+
+  function connectStream() {
+    const stream = document.getElementById('log-stream');
+    const dot    = document.getElementById('stream-dot');
+
+    const es = new EventSource('/api/admin/stream');
+
+    es.onopen = () => {
+      dot.className = 'dot live';
+      stream.innerHTML = '';
+    };
+
+    es.onmessage = (e) => {
+      try {
+        const entry = JSON.parse(e.data);
+        const html = renderEntry(entry);
+        stream.insertAdjacentHTML('beforeend', html);
+        if (autoScroll) stream.scrollTop = stream.scrollHeight;
+      } catch (err) {
+        console.error('SSE parse error', err);
+      }
+    };
+
+    es.onerror = () => {
+      dot.className = 'dot dead';
+      es.close();
+      setTimeout(connectStream, 3000);
+    };
+  }
+
+  document.getElementById('log-stream').addEventListener('scroll', function () {
+    autoScroll = this.scrollTop + this.clientHeight >= this.scrollHeight - 30;
+  });
+
+  // ── Run All ──────────────────────────────────────────────────────────────
+  async function runAll() {
+    const btn = document.getElementById('run-btn');
+    btn.disabled = true;
+    btn.textContent = 'Running…';
+    try {
+      const r = await fetch('/run-all', {
+        method: 'POST',
+        headers: { 'X-API-Key': API_KEY },
+      });
+      const d = await r.json();
+      if (!r.ok) alert('Error: ' + JSON.stringify(d.detail || d));
+      await loadStats();
+    } catch (e) {
+      alert('Request failed: ' + e.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Run All Rules';
+    }
+  }
+
+  // ── Init ─────────────────────────────────────────────────────────────────
+  loadStats();
+  setInterval(loadStats, 10000);
+  connectStream();
+</script>
+</body>
+</html>

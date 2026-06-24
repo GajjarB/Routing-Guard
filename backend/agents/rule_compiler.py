@@ -87,7 +87,7 @@ OPERATORS: dict[str, tuple[_ConditionBuilder, str, bool]] = {
 }
 
 # Special multi-field templates that ignore the generic projection.
-SPECIAL_OPERATORS = {"final_inspection_no_workload", "inconsistent_across"}
+SPECIAL_OPERATORS = {"final_inspection_no_workload", "inconsistent_across", "all_standard_times_zero_nonfinal"}
 
 _FINAL_INSPECTION_FIELDS = [
     "Material_MAPL_MATNR",
@@ -156,6 +156,8 @@ def compile_spec(spec: dict[str, Any], catalog: dict[str, list[str]]) -> dict[st
         return _compile_final_inspection(spec, catalog, intent)
     if operator == "inconsistent_across":
         return _compile_inconsistent(spec, catalog, table, intent)
+    if operator == "all_standard_times_zero_nonfinal":
+        return _compile_all_std_times_zero_nonfinal(spec, catalog, intent)
 
     if operator not in OPERATORS:
         raise CompileError(
@@ -280,4 +282,51 @@ def _compile_inconsistent(spec: dict[str, Any], catalog: dict[str, list[str]], t
         "expected_logic": f"All rows sharing a {group_field} should agree on {field}.",
         "recommended_action": "Reconcile the inconsistent values through governed SAP maintenance.",
         "example_issue": f"One {group_field} appears with two different {field} values.",
+    }
+
+
+_STD_TIMES_ZERO_FIELDS = [
+    "Material_MAPL_MATNR",
+    "Group_PLPO_PLNNR",
+    "Activity_PLPO_VORNR",
+    "Operation_short_text_PLPO_LTXA1",
+    "Standard_Value_PLPO_VGW01",
+    "Standard_Value_PLPO_VGW02",
+    "Standard_Value_PLPO_VGW03",
+]
+
+
+def _compile_all_std_times_zero_nonfinal(spec: dict[str, Any], catalog: dict[str, list[str]], intent: str) -> dict[str, Any]:
+    for field in _STD_TIMES_ZERO_FIELDS:
+        _check_field(field, "routing", catalog)
+    sql = (
+        "SELECT\n"
+        "      Material_MAPL_MATNR AS material,\n"
+        "      Group_PLPO_PLNNR AS routing_group,\n"
+        "      Activity_PLPO_VORNR AS operation_number,\n"
+        "      NULL AS bom_component,\n"
+        "      CONCAT('VGW01=', COALESCE(CAST(Standard_Value_PLPO_VGW01 AS VARCHAR), 'NULL'),\n"
+        "             ', VGW02=', COALESCE(CAST(Standard_Value_PLPO_VGW02 AS VARCHAR), 'NULL'),\n"
+        "             ', VGW03=', COALESCE(CAST(Standard_Value_PLPO_VGW03 AS VARCHAR), 'NULL')) AS wrong_value,\n"
+        "      'Standard_Value_PLPO_VGW01 / VGW02 / VGW03' AS source_field\n"
+        "    FROM routing\n"
+        "    WHERE UPPER(COALESCE(Operation_short_text_PLPO_LTXA1, '')) NOT LIKE '%ENDPRÜFUNG%'\n"
+        "      AND UPPER(COALESCE(Operation_short_text_PLPO_LTXA1, '')) NOT LIKE '%ENDPRUEFUNG%'\n"
+        "      AND UPPER(COALESCE(Operation_short_text_PLPO_LTXA1, '')) NOT LIKE '%FINAL INSPECTION%'\n"
+        "      AND COALESCE(TRY_CAST(Standard_Value_PLPO_VGW01 AS DOUBLE), 0) = 0\n"
+        "      AND COALESCE(TRY_CAST(Standard_Value_PLPO_VGW02 AS DOUBLE), 0) = 0\n"
+        "      AND COALESCE(TRY_CAST(Standard_Value_PLPO_VGW03 AS DOUBLE), 0) = 0"
+    )
+    return {
+        "rule_id": f"NL_{_slug(intent)}_{_digest(spec)}",
+        "name": "NL all standard times zero (non-final inspection)",
+        "description": "Business-authored rule: routing operations with all standard times zero, excluding final inspection.",
+        "severity": _severity(spec, "warning"),
+        "table": "routing",
+        "sql": sql,
+        "source_fields": _STD_TIMES_ZERO_FIELDS,
+        "business_impact": "Operations with zero standard times are invisible to costing and capacity planning.",
+        "expected_logic": "Non-final-inspection routing operations should have at least one positive standard value.",
+        "recommended_action": "Review routing operations in SAP and maintain standard values for costing.",
+        "example_issue": "A routing operation has VGW01=0, VGW02=0, VGW03=0 and is not a final inspection.",
     }

@@ -477,10 +477,10 @@ def test_set_empty_model_rejected(client):
     assert response.status_code == 400
 
 
-def test_llm_default_model_is_free_nex(client):
+def test_llm_default_model_is_free_chat(client):
     from backend.agents import llm
 
-    assert llm.OPENROUTER_MODEL == "nvidia/nemotron-3-ultra-550b-a55b:free"
+    assert llm.OPENROUTER_MODEL == "meta-llama/llama-3.1-8b-instruct:free"
 
 
 def test_chat_raises_when_disabled(monkeypatch):

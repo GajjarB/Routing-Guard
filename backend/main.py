@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import asyncio
+import collections
+import itertools
 import logging
 import csv
 import io
 import json
 import os
 import re
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
@@ -17,13 +20,15 @@ import pandas as pd
 import sqlglot
 from dotenv import load_dotenv
 
-# Load .env (e.g. OPENROUTER_API_KEY) before anything reads os.environ.
-load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+# Load .env before any backend module reads os.environ. override=True ensures
+# the .env file always wins over stale shell exports (e.g. a previously exported
+# OPENROUTER_MODEL that no longer matches what the file says).
+load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=True)
 from time import monotonic
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlglot import exp
 
@@ -63,7 +68,7 @@ SAP_TABLE_AREAS = {
 BLOCKED_SQL = {"Insert", "Update", "Delete", "Drop", "Alter", "Create", "Truncate", "Merge"}
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-log = logging.getLogger("wieland-agent")
+log = logging.getLogger("routing-guard")
 DB_LOCK = RLock()
 
 # --- Governance config (all overridable via env) ---------------------------
@@ -103,7 +108,34 @@ def rate_limit(request: Request) -> None:
     recent.append(now)
     _RATE_BUCKET[client_ip] = recent
 
-app = FastAPI(title="Wieland Data Validation Agent", version="0.1.0")
+# ── Admin observability ────────────────────────────────────────────────────
+_admin_log: collections.deque = collections.deque(maxlen=500)
+_run_history: list = []
+_seq_counter = itertools.count()
+
+
+def _alog(level: str, message: str, **meta) -> None:
+    """Append a structured log entry to the in-memory admin log (thread-safe)."""
+    entry = {
+        "ts": datetime.now().strftime("%H:%M:%S"),
+        "level": level,
+        "msg": message,
+        "seq": next(_seq_counter),
+        **meta,
+    }
+    _admin_log.append(entry)
+
+
+@asynccontextmanager
+async def _lifespan(application: FastAPI):
+    auto_load_data()
+    sync_governance()
+    _alog("info", "Server started — data loaded and governance synced")
+    yield
+    _alog("info", "Server shutting down")
+
+
+app = FastAPI(title="Routing Guard", version="0.1.0", lifespan=_lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
@@ -111,6 +143,22 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def _log_requests(request: Request, call_next):
+    response = await call_next(request)
+    # Skip spammy admin-stream polling from the request log
+    if not request.url.path.startswith("/api/admin"):
+        log.info("%s %s → %s", request.method, request.url.path, response.status_code)
+    return response
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception(request: Request, exc: Exception):
+    log.exception("Unhandled error for %s %s", request.method, request.url.path)
+    _alog("error", f"Unhandled error: {request.method} {request.url.path} — {type(exc).__name__}: {exc}")
+    return JSONResponse(status_code=500, content={"error": "Internal server error"})
 
 
 class Rule(BaseModel):
@@ -135,7 +183,7 @@ class Rule(BaseModel):
 
 
 class NaturalLanguageRuleRequest(BaseModel):
-    rule_text: str
+    rule_text: str = Field(max_length=2000)
     author: str = "business_user"
 
 
@@ -145,7 +193,7 @@ class AskTurn(BaseModel):
 
 
 class AskRequest(BaseModel):
-    question: str
+    question: str = Field(max_length=1000)
     history: list[AskTurn] = Field(default_factory=list)
 
 
@@ -319,6 +367,529 @@ RULES = [
               AND COALESCE(TRY_CAST(Operation_Scrap_in__STPO_AVOAU AS DOUBLE), 0) = 0
         """,
     ),
+    # ── 13 additional sample / test rules ─────────────────────────────────────
+    Rule(
+        id="ROUTING_WORK_CENTER_MISSING",
+        name="Routing work center missing",
+        severity="critical",
+        active=True,
+        table="routing",
+        explanation="Routing operations must have a work center (ARBID). Missing assignments break capacity planning and costing.",
+        columns=["Object_ID_PLPO_ARBID", "Material_MAPL_MATNR", "Group_PLPO_PLNNR", "Activity_PLPO_VORNR"],
+        source_fields=["Object_ID_PLPO_ARBID"],
+        business_impact="Without a work center, SAP cannot schedule operations, calculate costs, or track capacity consumption.",
+        expected_logic="Every routing operation must reference a valid work center.",
+        recommended_action="Assign a valid work center in routing operation maintenance (CA02).",
+        sql="""
+            SELECT
+              Material_MAPL_MATNR AS material,
+              Group_PLPO_PLNNR AS routing_or_bom,
+              Activity_PLPO_VORNR AS operation_or_component,
+              'Object_ID_PLPO_ARBID' AS source_field,
+              COALESCE(CAST(Object_ID_PLPO_ARBID AS VARCHAR), 'NULL') AS wrong_value
+            FROM routing
+            WHERE Object_ID_PLPO_ARBID IS NULL
+               OR TRIM(CAST(Object_ID_PLPO_ARBID AS VARCHAR)) = ''
+        """,
+    ),
+    Rule(
+        id="ROUTING_ALL_STD_TIMES_ZERO_NONFINAL",
+        name="All standard times zero (non-final inspection)",
+        severity="warning",
+        active=True,
+        table="routing",
+        explanation="Non-final-inspection routing operations where all three standard values are zero cannot be costed.",
+        columns=["Standard_Value_PLPO_VGW01", "Standard_Value_PLPO_VGW02", "Standard_Value_PLPO_VGW03",
+                 "Material_MAPL_MATNR", "Group_PLPO_PLNNR", "Activity_PLPO_VORNR", "Operation_short_text_PLPO_LTXA1"],
+        source_fields=["Standard_Value_PLPO_VGW01", "Standard_Value_PLPO_VGW02", "Standard_Value_PLPO_VGW03"],
+        business_impact="Operations with no standard times are invisible to production costing and capacity planning.",
+        expected_logic="Non-inspection routing operations should have at least one positive standard value (VGW01-VGW03).",
+        recommended_action="Maintain standard values for the operation in routing maintenance (CA02).",
+        sql="""
+            SELECT
+              Material_MAPL_MATNR AS material,
+              Group_PLPO_PLNNR AS routing_or_bom,
+              Activity_PLPO_VORNR AS operation_or_component,
+              Operation_short_text_PLPO_LTXA1 AS context_text,
+              'Standard_Value_PLPO_VGW01-03' AS source_field,
+              CONCAT('VGW01=', COALESCE(CAST(Standard_Value_PLPO_VGW01 AS VARCHAR), 'NULL'),
+                     ', VGW02=', COALESCE(CAST(Standard_Value_PLPO_VGW02 AS VARCHAR), 'NULL'),
+                     ', VGW03=', COALESCE(CAST(Standard_Value_PLPO_VGW03 AS VARCHAR), 'NULL')) AS wrong_value
+            FROM routing
+            WHERE UPPER(COALESCE(Operation_short_text_PLPO_LTXA1, '')) NOT LIKE '%ENDPRÜFUNG%'
+              AND UPPER(COALESCE(Operation_short_text_PLPO_LTXA1, '')) NOT LIKE '%ENDPRUEFUNG%'
+              AND UPPER(COALESCE(Operation_short_text_PLPO_LTXA1, '')) NOT LIKE '%FINAL INSPECTION%'
+              AND COALESCE(TRY_CAST(Standard_Value_PLPO_VGW01 AS DOUBLE), 0) = 0
+              AND COALESCE(TRY_CAST(Standard_Value_PLPO_VGW02 AS DOUBLE), 0) = 0
+              AND COALESCE(TRY_CAST(Standard_Value_PLPO_VGW03 AS DOUBLE), 0) = 0
+        """,
+    ),
+    Rule(
+        id="ROUTING_MISSING_OPERATION_TEXT",
+        name="Routing operation text missing",
+        severity="warning",
+        active=True,
+        table="routing",
+        explanation="Blank operation short text (LTXA1) makes it impossible to identify the operation purpose in production orders.",
+        columns=["Operation_short_text_PLPO_LTXA1", "Material_MAPL_MATNR", "Group_PLPO_PLNNR", "Activity_PLPO_VORNR"],
+        source_fields=["Operation_short_text_PLPO_LTXA1"],
+        business_impact="Operators and planners cannot identify operations without descriptive text, increasing error risk.",
+        expected_logic="Every routing operation should have a non-blank operation short text.",
+        recommended_action="Enter a meaningful operation description in routing maintenance (CA02).",
+        sql="""
+            SELECT
+              Material_MAPL_MATNR AS material,
+              Group_PLPO_PLNNR AS routing_or_bom,
+              Activity_PLPO_VORNR AS operation_or_component,
+              'Operation_short_text_PLPO_LTXA1' AS source_field,
+              COALESCE(CAST(Operation_short_text_PLPO_LTXA1 AS VARCHAR), 'NULL') AS wrong_value
+            FROM routing
+            WHERE Operation_short_text_PLPO_LTXA1 IS NULL
+               OR TRIM(CAST(Operation_short_text_PLPO_LTXA1 AS VARCHAR)) = ''
+        """,
+    ),
+    Rule(
+        id="ROUTING_ZERO_BASE_QUANTITY",
+        name="Routing base quantity zero or missing",
+        severity="critical",
+        active=True,
+        table="routing",
+        explanation="Base quantity (BMSCH) of zero or null makes all standard value calculations meaningless.",
+        columns=["Base_Quantity_PLPO_BMSCH", "Base_Quantity_PLKO_BMSCH", "Material_MAPL_MATNR", "Group_PLPO_PLNNR", "Activity_PLPO_VORNR"],
+        source_fields=["Base_Quantity_PLPO_BMSCH", "Base_Quantity_PLKO_BMSCH"],
+        business_impact="Zero base quantity corrupts all per-unit cost and time calculations across the routing.",
+        expected_logic="Base quantity must be positive (typically 1 or 1000 depending on unit).",
+        recommended_action="Set a valid base quantity in routing header or operation maintenance (CA02).",
+        sql="""
+            SELECT
+              Material_MAPL_MATNR AS material,
+              Group_PLPO_PLNNR AS routing_or_bom,
+              Activity_PLPO_VORNR AS operation_or_component,
+              'Base_Quantity_PLPO_BMSCH' AS source_field,
+              CONCAT('PLPO=', COALESCE(CAST(Base_Quantity_PLPO_BMSCH AS VARCHAR), 'NULL'),
+                     ', PLKO=', COALESCE(CAST(Base_Quantity_PLKO_BMSCH AS VARCHAR), 'NULL')) AS wrong_value
+            FROM routing
+            WHERE COALESCE(TRY_CAST(Base_Quantity_PLPO_BMSCH AS DOUBLE),
+                           TRY_CAST(Base_Quantity_PLKO_BMSCH AS DOUBLE), 0) <= 0
+        """,
+    ),
+    Rule(
+        id="ROUTING_ZERO_EMPLOYEE_NONFINAL",
+        name="Zero employees on non-final-inspection operation",
+        severity="warning",
+        active=True,
+        table="routing",
+        explanation="Operations requiring labor but with zero employee count cannot be scheduled or costed correctly.",
+        columns=["Number_of_employees_PLPO_ANZMA", "Operation_short_text_PLPO_LTXA1",
+                 "Material_MAPL_MATNR", "Group_PLPO_PLNNR", "Activity_PLPO_VORNR"],
+        source_fields=["Number_of_employees_PLPO_ANZMA"],
+        business_impact="Labor-intensive operations with zero employees understate capacity requirements and labor costs.",
+        expected_logic="Non-inspection operations that use labor should have a positive employee count.",
+        recommended_action="Set the correct number of employees in routing operation maintenance (CA02).",
+        sql="""
+            SELECT
+              Material_MAPL_MATNR AS material,
+              Group_PLPO_PLNNR AS routing_or_bom,
+              Activity_PLPO_VORNR AS operation_or_component,
+              Operation_short_text_PLPO_LTXA1 AS context_text,
+              'Number_of_employees_PLPO_ANZMA' AS source_field,
+              COALESCE(CAST(Number_of_employees_PLPO_ANZMA AS VARCHAR), 'NULL') AS wrong_value
+            FROM routing
+            WHERE UPPER(COALESCE(Operation_short_text_PLPO_LTXA1, '')) NOT LIKE '%ENDPRÜFUNG%'
+              AND UPPER(COALESCE(Operation_short_text_PLPO_LTXA1, '')) NOT LIKE '%ENDPRUEFUNG%'
+              AND UPPER(COALESCE(Operation_short_text_PLPO_LTXA1, '')) NOT LIKE '%FINAL INSPECTION%'
+              AND COALESCE(TRY_CAST(Number_of_employees_PLPO_ANZMA AS DOUBLE), 0) = 0
+        """,
+    ),
+    Rule(
+        id="ROUTING_HIGH_EMPLOYEE_COUNT",
+        name="Implausibly high employee count",
+        severity="warning",
+        active=True,
+        table="routing",
+        explanation="Employee count above 10 per operation is unusual and likely a data entry error (e.g. 10 instead of 1.0).",
+        columns=["Number_of_employees_PLPO_ANZMA", "Material_MAPL_MATNR", "Group_PLPO_PLNNR", "Activity_PLPO_VORNR"],
+        source_fields=["Number_of_employees_PLPO_ANZMA"],
+        business_impact="Inflated employee counts cause overstatement of labor costs and capacity consumption.",
+        expected_logic="Employee count per operation should typically be between 0.1 and 10.",
+        recommended_action="Review and correct the employee count in routing operation maintenance (CA02).",
+        sql="""
+            SELECT
+              Material_MAPL_MATNR AS material,
+              Group_PLPO_PLNNR AS routing_or_bom,
+              Activity_PLPO_VORNR AS operation_or_component,
+              'Number_of_employees_PLPO_ANZMA' AS source_field,
+              CAST(Number_of_employees_PLPO_ANZMA AS VARCHAR) AS wrong_value
+            FROM routing
+            WHERE TRY_CAST(Number_of_employees_PLPO_ANZMA AS DOUBLE) > 10
+        """,
+    ),
+    Rule(
+        id="ROUTING_NO_ACTIVITY_TYPES",
+        name="Routing operation has no activity types",
+        severity="warning",
+        active=True,
+        table="routing",
+        explanation="Operations with all activity type fields blank cannot have costs posted to them.",
+        columns=["Activity_Type_PLPO_LAR01", "Activity_Type_PLPO_LAR02", "Activity_Type_PLPO_LAR03",
+                 "Material_MAPL_MATNR", "Group_PLPO_PLNNR", "Activity_PLPO_VORNR", "Object_ID_PLPO_ARBID"],
+        source_fields=["Activity_Type_PLPO_LAR01", "Activity_Type_PLPO_LAR02", "Activity_Type_PLPO_LAR03"],
+        business_impact="Without activity types, the work center cannot post costs, making production order settlement incomplete.",
+        expected_logic="Operations assigned to a work center should have at least one activity type configured.",
+        recommended_action="Configure activity types on the work center or routing operation in CA02/CR02.",
+        sql="""
+            SELECT
+              Material_MAPL_MATNR AS material,
+              Group_PLPO_PLNNR AS routing_or_bom,
+              Activity_PLPO_VORNR AS operation_or_component,
+              Object_ID_PLPO_ARBID AS context_text,
+              'Activity_Type_PLPO_LAR01-03' AS source_field,
+              CONCAT('LAR01=', COALESCE(CAST(Activity_Type_PLPO_LAR01 AS VARCHAR), 'NULL'),
+                     ', LAR02=', COALESCE(CAST(Activity_Type_PLPO_LAR02 AS VARCHAR), 'NULL'),
+                     ', LAR03=', COALESCE(CAST(Activity_Type_PLPO_LAR03 AS VARCHAR), 'NULL')) AS wrong_value
+            FROM routing
+            WHERE (Activity_Type_PLPO_LAR01 IS NULL OR TRIM(CAST(Activity_Type_PLPO_LAR01 AS VARCHAR)) = '')
+              AND (Activity_Type_PLPO_LAR02 IS NULL OR TRIM(CAST(Activity_Type_PLPO_LAR02 AS VARCHAR)) = '')
+              AND (Activity_Type_PLPO_LAR03 IS NULL OR TRIM(CAST(Activity_Type_PLPO_LAR03 AS VARCHAR)) = '')
+              AND Object_ID_PLPO_ARBID IS NOT NULL
+        """,
+    ),
+    Rule(
+        id="BOM_ZERO_COMPONENT_QTY",
+        name="BOM zero or missing component quantity",
+        severity="critical",
+        active=True,
+        table="bom",
+        explanation="Component quantity of zero means SAP ignores this item in MRP, causing material shortages in production.",
+        columns=["Component_Quantity_STPO_MENGE", "Component_STPO_IDNRK",
+                 "Material_MAST_MATNR", "Bill_of_Material_STPO_STLNR"],
+        source_fields=["Component_Quantity_STPO_MENGE"],
+        business_impact="Zero-quantity BOM components are excluded from MRP runs, creating unplanned material shortages.",
+        expected_logic="Every active BOM component must have a positive non-zero quantity.",
+        recommended_action="Set the correct component quantity in BOM maintenance (CS02).",
+        sql="""
+            SELECT
+              Material_MAST_MATNR AS material,
+              Bill_of_Material_STPO_STLNR AS routing_or_bom,
+              Component_STPO_IDNRK AS operation_or_component,
+              'Component_Quantity_STPO_MENGE' AS source_field,
+              COALESCE(CAST(Component_Quantity_STPO_MENGE AS VARCHAR), 'NULL') AS wrong_value
+            FROM bom
+            WHERE COALESCE(TRY_CAST(Component_Quantity_STPO_MENGE AS DOUBLE), 0) = 0
+        """,
+    ),
+    Rule(
+        id="BOM_MISSING_UOM",
+        name="BOM component unit of measure missing",
+        severity="critical",
+        active=True,
+        table="bom",
+        explanation="A blank unit of measure on a BOM component breaks quantity calculations, procurement, and costing.",
+        columns=["Component_UoM_STPO_MEINS", "Component_STPO_IDNRK",
+                 "Material_MAST_MATNR", "Bill_of_Material_STPO_STLNR"],
+        source_fields=["Component_UoM_STPO_MEINS"],
+        business_impact="Without a unit of measure, SAP cannot convert quantities for procurement or production orders.",
+        expected_logic="Every BOM component must have a valid unit of measure.",
+        recommended_action="Assign the correct unit of measure to the BOM component in CS02.",
+        sql="""
+            SELECT
+              Material_MAST_MATNR AS material,
+              Bill_of_Material_STPO_STLNR AS routing_or_bom,
+              Component_STPO_IDNRK AS operation_or_component,
+              'Component_UoM_STPO_MEINS' AS source_field,
+              COALESCE(CAST(Component_UoM_STPO_MEINS AS VARCHAR), 'NULL') AS wrong_value
+            FROM bom
+            WHERE Component_UoM_STPO_MEINS IS NULL
+               OR TRIM(CAST(Component_UoM_STPO_MEINS AS VARCHAR)) = ''
+        """,
+    ),
+    Rule(
+        id="BOM_EXCESSIVE_SCRAP",
+        name="BOM excessive component scrap",
+        severity="warning",
+        active=True,
+        table="bom",
+        explanation="Component scrap above 50% is almost certainly a data entry error (e.g. 50 entered instead of 5.0%).",
+        columns=["Component_Scrap__STPO_AUSCH", "Component_STPO_IDNRK",
+                 "Material_MAST_MATNR", "Bill_of_Material_STPO_STLNR"],
+        source_fields=["Component_Scrap__STPO_AUSCH"],
+        business_impact="Inflated scrap percentages cause SAP to over-order materials, wasting budget and storage.",
+        expected_logic="Component scrap should be between 0 and 50 percent for a realistic manufacturing process.",
+        recommended_action="Review and correct the scrap percentage in BOM maintenance (CS02).",
+        sql="""
+            SELECT
+              Material_MAST_MATNR AS material,
+              Bill_of_Material_STPO_STLNR AS routing_or_bom,
+              Component_STPO_IDNRK AS operation_or_component,
+              'Component_Scrap__STPO_AUSCH' AS source_field,
+              CAST(Component_Scrap__STPO_AUSCH AS VARCHAR) AS wrong_value
+            FROM bom
+            WHERE TRY_CAST(Component_Scrap__STPO_AUSCH AS DOUBLE) > 50
+        """,
+    ),
+    Rule(
+        id="BOM_COMPONENT_MISSING",
+        name="BOM component number missing",
+        severity="critical",
+        active=True,
+        table="bom",
+        explanation="A BOM item with no component number (IDNRK) is a phantom row that cannot be procured or planned.",
+        columns=["Component_STPO_IDNRK", "Material_MAST_MATNR", "Bill_of_Material_STPO_STLNR", "Item_Number_STPO_POSNR"],
+        source_fields=["Component_STPO_IDNRK"],
+        business_impact="BOM items without a component cannot be planned by MRP, leading to undetected shortages.",
+        expected_logic="Every BOM item must reference a valid component material number.",
+        recommended_action="Assign or delete the empty BOM item in CS02.",
+        sql="""
+            SELECT
+              Material_MAST_MATNR AS material,
+              Bill_of_Material_STPO_STLNR AS routing_or_bom,
+              COALESCE(CAST(Item_Number_STPO_POSNR AS VARCHAR), '?') AS operation_or_component,
+              'Component_STPO_IDNRK' AS source_field,
+              COALESCE(CAST(Component_STPO_IDNRK AS VARCHAR), 'NULL') AS wrong_value
+            FROM bom
+            WHERE Component_STPO_IDNRK IS NULL
+               OR TRIM(CAST(Component_STPO_IDNRK AS VARCHAR)) = ''
+        """,
+    ),
+    Rule(
+        id="BOM_CIRCULAR_COMPONENT",
+        name="BOM component equals parent material (circular)",
+        severity="critical",
+        active=True,
+        table="bom",
+        explanation="A BOM component that is the same material as the parent causes an infinite loop in MRP explosion.",
+        columns=["Component_STPO_IDNRK", "Material_MAST_MATNR", "Bill_of_Material_STPO_STLNR"],
+        source_fields=["Component_STPO_IDNRK", "Material_MAST_MATNR"],
+        business_impact="Circular BOMs crash MRP explosion and can lock up production planning runs.",
+        expected_logic="A BOM component must never reference the same material as its own header.",
+        recommended_action="Remove the self-referencing component from the BOM immediately (CS02).",
+        sql="""
+            SELECT
+              Material_MAST_MATNR AS material,
+              Bill_of_Material_STPO_STLNR AS routing_or_bom,
+              Component_STPO_IDNRK AS operation_or_component,
+              'Component_STPO_IDNRK / Material_MAST_MATNR' AS source_field,
+              CONCAT('Component=', CAST(Component_STPO_IDNRK AS VARCHAR),
+                     ' equals parent=', CAST(Material_MAST_MATNR AS VARCHAR)) AS wrong_value
+            FROM bom
+            WHERE UPPER(TRIM(COALESCE(CAST(Component_STPO_IDNRK AS VARCHAR), '')))
+                  = UPPER(TRIM(COALESCE(CAST(Material_MAST_MATNR AS VARCHAR), '')))
+              AND Component_STPO_IDNRK IS NOT NULL
+        """,
+    ),
+    Rule(
+        id="BOM_IMPLAUSIBLE_HIGH_QUANTITY",
+        name="BOM component quantity implausibly high",
+        severity="warning",
+        active=True,
+        table="bom",
+        explanation="Component quantities above 10,000 per order unit are unusual and likely missing UoM conversion.",
+        columns=["Component_Quantity_STPO_MENGE", "Component_UoM_STPO_MEINS",
+                 "Component_STPO_IDNRK", "Material_MAST_MATNR", "Bill_of_Material_STPO_STLNR"],
+        source_fields=["Component_Quantity_STPO_MENGE"],
+        business_impact="Inflated component quantities cause massive over-procurement and material budget overruns.",
+        expected_logic="Component quantities above 10,000 should be reviewed for UoM conversion errors.",
+        recommended_action="Verify the quantity and unit of measure and correct in CS02.",
+        sql="""
+            SELECT
+              Material_MAST_MATNR AS material,
+              Bill_of_Material_STPO_STLNR AS routing_or_bom,
+              Component_STPO_IDNRK AS operation_or_component,
+              Component_UoM_STPO_MEINS AS context_text,
+              'Component_Quantity_STPO_MENGE' AS source_field,
+              CAST(Component_Quantity_STPO_MENGE AS VARCHAR) AS wrong_value
+            FROM bom
+            WHERE TRY_CAST(Component_Quantity_STPO_MENGE AS DOUBLE) > 10000
+        """,
+    ),
+    # ── 7 additional rules (total 25) ─────────────────────────────────────────
+    Rule(
+        id="ROUTING_DUPLICATE_ACTIVITY_NUMBER",
+        name="Routing duplicate activity number",
+        severity="critical",
+        active=True,
+        table="routing",
+        explanation="The same activity number appears more than once within a routing group, causing operation sequence conflicts.",
+        columns=["Group_PLPO_PLNNR", "Activity_PLPO_VORNR", "Material_MAPL_MATNR"],
+        source_fields=["Activity_PLPO_VORNR", "Group_PLPO_PLNNR"],
+        business_impact="Duplicate activity numbers cause SAP to sequence operations incorrectly, breaking production orders.",
+        expected_logic="Each activity number must be unique within a routing group.",
+        recommended_action="Remove or renumber the duplicate operation in routing maintenance (CA02).",
+        sql="""
+            SELECT
+              r.Material_MAPL_MATNR AS material,
+              r.Group_PLPO_PLNNR AS routing_or_bom,
+              r.Activity_PLPO_VORNR AS operation_or_component,
+              'Group_PLPO_PLNNR / Activity_PLPO_VORNR' AS source_field,
+              CONCAT('Activity ', r.Activity_PLPO_VORNR, ' appears ', d.cnt, ' times in group') AS wrong_value
+            FROM routing r
+            JOIN (
+              SELECT Group_PLPO_PLNNR, Activity_PLPO_VORNR, COUNT(*) AS cnt
+              FROM routing
+              WHERE Group_PLPO_PLNNR IS NOT NULL AND Activity_PLPO_VORNR IS NOT NULL
+              GROUP BY Group_PLPO_PLNNR, Activity_PLPO_VORNR
+              HAVING COUNT(*) > 1
+            ) d USING (Group_PLPO_PLNNR, Activity_PLPO_VORNR)
+        """,
+    ),
+    Rule(
+        id="ROUTING_VERY_HIGH_STANDARD_VALUE",
+        name="Routing standard value implausibly high",
+        severity="warning",
+        active=True,
+        table="routing",
+        explanation="Any standard value (VGW01/02/03) above 100 units is almost certainly a data entry error.",
+        columns=["Standard_Value_PLPO_VGW01", "Standard_Value_PLPO_VGW02", "Standard_Value_PLPO_VGW03",
+                 "Material_MAPL_MATNR", "Group_PLPO_PLNNR", "Activity_PLPO_VORNR"],
+        source_fields=["Standard_Value_PLPO_VGW01", "Standard_Value_PLPO_VGW02", "Standard_Value_PLPO_VGW03"],
+        business_impact="Implausibly high standard values inflate costing results and capacity requirements by orders of magnitude.",
+        expected_logic="Standard values should reflect realistic operation times, typically under 100 units.",
+        recommended_action="Review and correct standard values in routing maintenance (CA02).",
+        sql="""
+            SELECT
+              Material_MAPL_MATNR AS material,
+              Group_PLPO_PLNNR AS routing_or_bom,
+              Activity_PLPO_VORNR AS operation_or_component,
+              'Standard_Value_PLPO_VGW01-03' AS source_field,
+              CONCAT('VGW01=', COALESCE(CAST(Standard_Value_PLPO_VGW01 AS VARCHAR), 'NULL'),
+                     ', VGW02=', COALESCE(CAST(Standard_Value_PLPO_VGW02 AS VARCHAR), 'NULL'),
+                     ', VGW03=', COALESCE(CAST(Standard_Value_PLPO_VGW03 AS VARCHAR), 'NULL')) AS wrong_value
+            FROM routing
+            WHERE TRY_CAST(Standard_Value_PLPO_VGW01 AS DOUBLE) > 100
+               OR TRY_CAST(Standard_Value_PLPO_VGW02 AS DOUBLE) > 100
+               OR TRY_CAST(Standard_Value_PLPO_VGW03 AS DOUBLE) > 100
+        """,
+    ),
+    Rule(
+        id="ROUTING_EMPLOYEE_COUNT_NEGATIVE",
+        name="Routing negative employee count",
+        severity="critical",
+        active=True,
+        table="routing",
+        explanation="A negative number of employees is physically impossible and indicates a data entry error.",
+        columns=["Number_of_employees_PLPO_ANZMA", "Material_MAPL_MATNR", "Group_PLPO_PLNNR", "Activity_PLPO_VORNR"],
+        source_fields=["Number_of_employees_PLPO_ANZMA"],
+        business_impact="Negative employee counts corrupt capacity planning calculations and labor cost postings.",
+        expected_logic="Employee count must be zero or a positive number.",
+        recommended_action="Correct the employee count to a non-negative value in routing maintenance (CA02).",
+        sql="""
+            SELECT
+              Material_MAPL_MATNR AS material,
+              Group_PLPO_PLNNR AS routing_or_bom,
+              Activity_PLPO_VORNR AS operation_or_component,
+              'Number_of_employees_PLPO_ANZMA' AS source_field,
+              CAST(Number_of_employees_PLPO_ANZMA AS VARCHAR) AS wrong_value
+            FROM routing
+            WHERE TRY_CAST(Number_of_employees_PLPO_ANZMA AS DOUBLE) < 0
+        """,
+    ),
+    Rule(
+        id="BOM_DUPLICATE_COMPONENT",
+        name="BOM duplicate component in same BOM",
+        severity="warning",
+        active=True,
+        table="bom",
+        explanation="The same component material appears more than once in the same BOM, causing doubled quantities in MRP.",
+        columns=["Bill_of_Material_STPO_STLNR", "Component_STPO_IDNRK", "Material_MAST_MATNR"],
+        source_fields=["Component_STPO_IDNRK", "Bill_of_Material_STPO_STLNR"],
+        business_impact="Duplicate BOM components cause MRP to plan double the required quantity, resulting in over-procurement.",
+        expected_logic="Each component material should appear at most once in a given BOM.",
+        recommended_action="Merge the duplicate BOM items or remove the unintended one in BOM maintenance (CS02).",
+        sql="""
+            SELECT
+              b.Material_MAST_MATNR AS material,
+              b.Bill_of_Material_STPO_STLNR AS routing_or_bom,
+              b.Component_STPO_IDNRK AS operation_or_component,
+              'Component_STPO_IDNRK' AS source_field,
+              CONCAT('Component appears ', d.cnt, ' times in BOM') AS wrong_value
+            FROM bom b
+            JOIN (
+              SELECT Bill_of_Material_STPO_STLNR, Component_STPO_IDNRK, COUNT(*) AS cnt
+              FROM bom
+              WHERE Bill_of_Material_STPO_STLNR IS NOT NULL AND Component_STPO_IDNRK IS NOT NULL
+              GROUP BY Bill_of_Material_STPO_STLNR, Component_STPO_IDNRK
+              HAVING COUNT(*) > 1
+            ) d USING (Bill_of_Material_STPO_STLNR, Component_STPO_IDNRK)
+        """,
+    ),
+    Rule(
+        id="BOM_OPERATION_SCRAP_HIGH",
+        name="BOM operation scrap above 50%",
+        severity="warning",
+        active=True,
+        table="bom",
+        explanation="Operation scrap (AVOAU) above 50% is almost certainly a data entry error — typical values are 0–10%.",
+        columns=["Operation_Scrap_in__STPO_AVOAU", "Component_STPO_IDNRK",
+                 "Material_MAST_MATNR", "Bill_of_Material_STPO_STLNR"],
+        source_fields=["Operation_Scrap_in__STPO_AVOAU"],
+        business_impact="Excessive operation scrap causes SAP to over-issue materials on every production order, distorting costs.",
+        expected_logic="Operation scrap should be between 0 and 50 percent for realistic manufacturing.",
+        recommended_action="Review and correct the operation scrap percentage in BOM maintenance (CS02).",
+        sql="""
+            SELECT
+              Material_MAST_MATNR AS material,
+              Bill_of_Material_STPO_STLNR AS routing_or_bom,
+              Component_STPO_IDNRK AS operation_or_component,
+              'Operation_Scrap_in__STPO_AVOAU' AS source_field,
+              CAST(Operation_Scrap_in__STPO_AVOAU AS VARCHAR) AS wrong_value
+            FROM bom
+            WHERE TRY_CAST(Operation_Scrap_in__STPO_AVOAU AS DOUBLE) > 50
+        """,
+    ),
+    Rule(
+        id="BOM_COMBINED_SCRAP_HIGH",
+        name="BOM combined scrap above 75%",
+        severity="warning",
+        active=True,
+        table="bom",
+        explanation="Component scrap plus operation scrap exceeding 75% signals an extreme data quality issue.",
+        columns=["Component_Scrap__STPO_AUSCH", "Operation_Scrap_in__STPO_AVOAU",
+                 "Component_STPO_IDNRK", "Material_MAST_MATNR", "Bill_of_Material_STPO_STLNR"],
+        source_fields=["Component_Scrap__STPO_AUSCH", "Operation_Scrap_in__STPO_AVOAU"],
+        business_impact="Total scrap above 75% causes SAP to plan for 75%+ waste, massively inflating material requirements.",
+        expected_logic="Combined scrap (component + operation) should not exceed 75%.",
+        recommended_action="Review both scrap fields and correct to realistic values in CS02.",
+        sql="""
+            SELECT
+              Material_MAST_MATNR AS material,
+              Bill_of_Material_STPO_STLNR AS routing_or_bom,
+              Component_STPO_IDNRK AS operation_or_component,
+              'Component_Scrap__STPO_AUSCH + Operation_Scrap_in__STPO_AVOAU' AS source_field,
+              CONCAT('Component=', COALESCE(CAST(Component_Scrap__STPO_AUSCH AS VARCHAR), '0'),
+                     '%, Op=', COALESCE(CAST(Operation_Scrap_in__STPO_AVOAU AS VARCHAR), '0'),
+                     '%, Total=', CAST(
+                       COALESCE(TRY_CAST(Component_Scrap__STPO_AUSCH AS DOUBLE), 0) +
+                       COALESCE(TRY_CAST(Operation_Scrap_in__STPO_AVOAU AS DOUBLE), 0)
+                       AS VARCHAR), '%') AS wrong_value
+            FROM bom
+            WHERE (COALESCE(TRY_CAST(Component_Scrap__STPO_AUSCH AS DOUBLE), 0) +
+                   COALESCE(TRY_CAST(Operation_Scrap_in__STPO_AVOAU AS DOUBLE), 0)) > 75
+        """,
+    ),
+    Rule(
+        id="BOM_NEGATIVE_OPERATION_SCRAP",
+        name="BOM negative operation scrap",
+        severity="critical",
+        active=True,
+        table="bom",
+        explanation="Negative operation scrap is physically impossible and indicates data corruption.",
+        columns=["Operation_Scrap_in__STPO_AVOAU", "Component_STPO_IDNRK",
+                 "Material_MAST_MATNR", "Bill_of_Material_STPO_STLNR"],
+        source_fields=["Operation_Scrap_in__STPO_AVOAU"],
+        business_impact="Negative scrap causes SAP to plan for less material than needed, causing production shortages.",
+        expected_logic="Operation scrap must be zero or a positive percentage.",
+        recommended_action="Set a valid non-negative operation scrap value in BOM maintenance (CS02).",
+        sql="""
+            SELECT
+              Material_MAST_MATNR AS material,
+              Bill_of_Material_STPO_STLNR AS routing_or_bom,
+              Component_STPO_IDNRK AS operation_or_component,
+              'Operation_Scrap_in__STPO_AVOAU' AS source_field,
+              CAST(Operation_Scrap_in__STPO_AVOAU AS VARCHAR) AS wrong_value
+            FROM bom
+            WHERE TRY_CAST(Operation_Scrap_in__STPO_AVOAU AS DOUBLE) < 0
+        """,
+    ),
 ]
 
 
@@ -347,6 +918,19 @@ def data_source():
 def catalog_columns() -> dict[str, list[str]]:
     """{table: [column names]} from the active source, for rule validation."""
     return {table: sorted(existing_columns(table)) for table in TABLES}
+
+
+def catalog_with_types() -> dict[str, dict[str, str]]:
+    """{table: {column_name: duckdb_type}} — used to give the LLM accurate type info."""
+    result: dict[str, dict[str, str]] = {}
+    for table in TABLES:
+        with con() as db:
+            try:
+                rows = db.execute(f"DESCRIBE {table}").fetchall()
+                result[table] = {r[0]: r[1] for r in rows}
+            except duckdb.CatalogException:
+                result[table] = {}
+    return result
 
 
 def normalize_col(col: str) -> str:
@@ -769,10 +1353,12 @@ def ensure_data_loaded() -> None:
 
 
 def run_rule(rule: Rule) -> dict[str, Any]:
+    _alog("info", f"Running rule: {rule.name}", rule_id=rule.id, table=rule.table, severity=rule.severity)
     safe_sql = validate_sql(rule.sql, rule.table, rule.columns)
     try:
         rows = data_source().rows(safe_sql)
     except DataSourceError as exc:
+        _alog("error", f"Rule {rule.id} data-source error: {exc}", rule_id=rule.id)
         raise HTTPException(status_code=502, detail=f"Data source error: {exc}") from exc
     issues = []
     for row in rows:
@@ -810,6 +1396,12 @@ def run_rule(rule: Rule) -> dict[str, Any]:
             }
         )
     update_governance_run(rule, len(issues))
+    _alog(
+        "warn" if issues else "ok",
+        f"Rule {rule.id}: {len(issues)} issue(s)",
+        rule_id=rule.id,
+        count=len(issues),
+    )
     return {"rule": rule.model_dump(), "count": len(issues), "issues": issues}
 
 
@@ -847,11 +1439,6 @@ def active_base_rules() -> list[Rule]:
     return RULES + generated
 
 
-@app.on_event("startup")
-def startup() -> None:
-    auto_load_data()
-    sync_governance()
-
 
 @app.post("/upload", dependencies=[Depends(require_auth)])
 async def upload(routing: UploadFile | None = File(None), bom: UploadFile | None = File(None)) -> dict[str, Any]:
@@ -871,6 +1458,12 @@ async def upload(routing: UploadFile | None = File(None), bom: UploadFile | None
             if path.exists():
                 loaded.append(load_excel(path, table))
     return {"loaded": loaded}
+
+
+@app.get("/health")
+def health() -> dict[str, Any]:
+    """Simple liveness probe."""
+    return {"status": "ok", "app": "Routing Guard"}
 
 
 @app.get("/schema")
@@ -917,7 +1510,12 @@ def demo_reset() -> dict[str, Any]:
 
 
 def _nl_rule_count() -> int:
-    return sum(1 for r in load_nl_rules())
+    ensure_governance_table()
+    with con() as db:
+        row = db.execute(
+            "SELECT COUNT(*) FROM governance WHERE created_by = 'nl_rule_agent'"
+        ).fetchone()
+    return int(row[0]) if row else 0
 
 
 def _find_duplicate_rule(rule: Rule) -> Rule | None:
@@ -927,7 +1525,7 @@ def _find_duplicate_rule(rule: Rule) -> Rule | None:
     Any *other* rule with the same normalized SQL is a true duplicate.
     """
     new_norm = norm_sql(rule.sql)
-    for existing in get_all_rules():
+    for existing in load_nl_rules():
         if existing.id != rule.id and norm_sql(existing.sql) == new_norm:
             return existing
     return None
@@ -995,6 +1593,7 @@ def generate_rule_from_text_endpoint(request: NaturalLanguageRuleRequest) -> dic
 
     status = "active" if RULE_AUTO_ACTIVATE else "draft"
     version = save_rule_to_governance(rule, status=status, author=(request.author or "business_user").strip() or "business_user")
+    _alog("ok", f"NL rule saved: {rule.name} ({rule.id}) v{version} → {status}", rule_id=rule.id, status=status)
     preview_rows = preview_rule(rule, 10)
     sync_governance(get_all_rules())
     return {
@@ -1096,19 +1695,24 @@ def ask(request: AskRequest) -> dict[str, Any]:
     """
     ensure_data_loaded()
     catalog = catalog_columns()
+    col_types = catalog_with_types()
+    history = [turn.model_dump() for turn in request.history]
     # Only a relevant slice of the catalog is sent to the model (speed); the full
     # catalog still governs validation in validate_query.
-    model_catalog = select_relevant_columns(request.question, catalog, [t.model_dump() for t in request.history])
-    history = [turn.model_dump() for turn in request.history]
+    model_catalog = select_relevant_columns(request.question, catalog, history)
+    # Pass only the types for the columns actually sent to the model.
+    model_types = {
+        table: {col: col_types.get(table, {}).get(col, "") for col in cols}
+        for table, cols in model_catalog.items()
+    }
     try:
-        raw_sql = generate_sql(request.question, model_catalog, history)
+        raw_sql = generate_sql(request.question, model_catalog, history, model_types)
     except AskError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     try:
         safe_sql = validate_query(raw_sql)
     except HTTPException as exc:
-        # Surface the offending SQL so the user can rephrase.
         detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
         raise HTTPException(status_code=400, detail={"message": detail, "generated_sql": raw_sql}) from exc
 
@@ -1118,7 +1722,7 @@ def ask(request: AskRequest) -> dict[str, Any]:
         # Many failures are model SQL-quality errors (type/binder). Give the model
         # one chance to repair the query using the real DuckDB error message.
         try:
-            raw_sql = repair_sql(request.question, raw_sql, str(exc), model_catalog)
+            raw_sql = repair_sql(request.question, raw_sql, str(exc), model_catalog, model_types)
             safe_sql = validate_query(raw_sql)
             rows = data_source().rows(safe_sql)
         except AskError as repair_exc:
@@ -1156,8 +1760,13 @@ def ask_stream(request: AskRequest) -> StreamingResponse:
     """
     ensure_data_loaded()
     catalog = catalog_columns()
+    col_types = catalog_with_types()
     history = [turn.model_dump() for turn in request.history]
     model_catalog = select_relevant_columns(request.question, catalog, history)
+    model_types = {
+        table: {col: col_types.get(table, {}).get(col, "") for col in cols}
+        for table, cols in model_catalog.items()
+    }
     question = request.question
 
     def stages():
@@ -1166,7 +1775,7 @@ def ask_stream(request: AskRequest) -> StreamingResponse:
         # 1) Write SQL.
         yield _sse({"type": "stage", "stage": "writing_sql", "label": "Writing the SQL query"})
         try:
-            raw_sql = generate_sql(question, model_catalog, history)
+            raw_sql = generate_sql(question, model_catalog, history, model_types)
         except AskError as exc:
             yield _sse({"type": "error", "message": str(exc)})
             yield _sse({"type": "done"})
@@ -1185,7 +1794,7 @@ def ask_stream(request: AskRequest) -> StreamingResponse:
         except DataSourceError as exc:
             yield _sse({"type": "stage", "stage": "repairing", "label": "Fixing the query and retrying"})
             try:
-                raw_sql = repair_sql(question, raw_sql, str(exc), model_catalog)
+                raw_sql = repair_sql(question, raw_sql, str(exc), model_catalog, model_types)
                 yield _sse({"type": "sql", "sql": raw_sql.strip()})
                 rows = data_source().rows(validate_query(raw_sql))
             except (AskError, HTTPException, DataSourceError) as repair_exc:
@@ -1238,12 +1847,29 @@ def run_one(rule_id: str) -> dict[str, Any]:
 
 @app.post("/run-all", dependencies=[Depends(require_auth)])
 def run_all() -> dict[str, Any]:
+    global last_report, _run_history
     ensure_data_loaded()
     sync_governance()
     active = [r for r in get_all_rules() if r.active]
+    _alog("info", f"Validation run started — {len(active)} active rule(s)")
     results = [run_rule(rule) for rule in active]
-    global last_report
     last_report = build_report(results)
+    _run_history.append({
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "rules_run": len(active),
+        "total_issues": last_report["summary"]["total"],
+        "critical": last_report["summary"]["critical"],
+        "warning": last_report["summary"]["warning"],
+    })
+    if len(_run_history) > 20:
+        _run_history.pop(0)
+    _alog(
+        "ok",
+        f"Validation complete — {last_report['summary']['total']} issue(s) "
+        f"({last_report['summary']['critical']} critical, {last_report['summary']['warning']} warning)",
+        total=last_report["summary"]["total"],
+        critical=last_report["summary"]["critical"],
+    )
     return last_report
 
 
@@ -1251,7 +1877,6 @@ def run_all() -> dict[str, Any]:
 def governance() -> dict[str, Any]:
     ensure_data_loaded()
     rules = get_all_rules()
-    sync_governance(rules)
     quality = check_rules([rule.model_dump() for rule in rules], all_known_columns())
     with con() as db:
         cursor = db.execute("SELECT * FROM governance ORDER BY generated, rule_id")
@@ -1296,6 +1921,106 @@ def report() -> dict[str, Any]:
     return last_report
 
 
+@app.get("/admin", response_class=HTMLResponse)
+async def serve_admin():
+    html_path = Path(__file__).parent / "admin.html"
+    return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
+
+
+@app.get("/api/admin/stats")
+def admin_stats() -> dict[str, Any]:
+    all_rules: list[Rule] = []
+    try:
+        all_rules = get_all_rules()
+    except Exception:
+        pass
+    rule_counts = {
+        "total": len(all_rules),
+        "active": sum(1 for r in all_rules if r.active),
+        "critical": sum(1 for r in all_rules if r.severity == "critical"),
+        "warning": sum(1 for r in all_rules if r.severity == "warning"),
+    }
+    kind = os.environ.get("DATA_SOURCE", "mock").strip().lower()
+    return {
+        "data_source": "databricks" if kind in {"databricks", "prod", "production"} else "mock",
+        "llm": llm_status(),
+        "rule_counts": rule_counts,
+        "last_run": _run_history[-1] if _run_history else None,
+        "run_history": _run_history[-10:],
+        "log_entries": list(_admin_log)[-100:],
+        "active_sse_clients": 0,
+    }
+
+
+@app.get("/api/admin/stream")
+async def admin_stream():
+    """Server-Sent Events — pushes new admin log entries as they arrive (poll-based, thread-safe)."""
+    async def event_generator():
+        snapshot = list(_admin_log)
+        for entry in snapshot[-50:]:
+            yield f"data: {json.dumps(entry, default=str)}\n\n"
+        last_seq = snapshot[-1]["seq"] if snapshot else -1
+        while True:
+            await asyncio.sleep(0.5)
+            for entry in list(_admin_log):
+                if entry["seq"] > last_seq:
+                    yield f"data: {json.dumps(entry, default=str)}\n\n"
+                    last_seq = entry["seq"]
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
+    )
+
+
+@app.get("/suggested-rules")
+def suggested_rules() -> list[dict]:
+    """Return 5 curated rule suggestions for the UI demo."""
+    return [
+        {
+            "id": "suggest_missing_work_center",
+            "name": "Missing work center assignment",
+            "category": "routing",
+            "severity_hint": "critical",
+            "description": "Routing operations must have a work center assigned. Missing assignments break capacity planning.",
+            "rule_text": "Flag all routing operations where the work center object ID is missing or blank",
+        },
+        {
+            "id": "suggest_zero_component_qty",
+            "name": "BOM component with zero quantity",
+            "category": "bom",
+            "severity_hint": "critical",
+            "description": "A BOM component with zero or missing quantity will be ignored in MRP, causing material shortages.",
+            "rule_text": "Find all BOM components where the component quantity is zero, negative, or missing",
+        },
+        {
+            "id": "suggest_missing_uom",
+            "name": "BOM component missing unit of measure",
+            "category": "bom",
+            "severity_hint": "critical",
+            "description": "Every BOM component must have a unit of measure. Missing UoM breaks procurement and costing.",
+            "rule_text": "Find BOM items where the component unit of measure is blank or missing",
+        },
+        {
+            "id": "suggest_excessive_scrap",
+            "name": "Unusually high scrap percentage",
+            "category": "bom",
+            "severity_hint": "warning",
+            "description": "Component scrap percentages above 50% are almost always data entry errors and inflate material costs.",
+            "rule_text": "Flag BOM components where the component scrap percentage is greater than 50",
+        },
+        {
+            "id": "suggest_zero_standard_values",
+            "name": "Operations with all zero standard times",
+            "category": "routing",
+            "severity_hint": "warning",
+            "description": "Operations with no standard times (VGW01, VGW02, VGW03 all zero) are invisible to capacity planning and costing.",
+            "rule_text": "Flag routing operations where all three standard values VGW01, VGW02, and VGW03 are zero and the operation is not a final inspection",
+        },
+    ]
+
+
 @app.get("/report/export")
 def export_report() -> StreamingResponse:
     report_data = report()
@@ -1330,5 +2055,5 @@ def export_report() -> StreamingResponse:
             }
         )
     output.seek(0)
-    headers = {"Content-Disposition": 'attachment; filename="wieland_validation_report.csv"'}
+    headers = {"Content-Disposition": 'attachment; filename="routing_guard_report.csv"'}
     return StreamingResponse(iter([output.getvalue()]), media_type="text/csv", headers=headers)

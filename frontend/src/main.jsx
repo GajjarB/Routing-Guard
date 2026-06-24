@@ -1,10 +1,83 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { AlertTriangle, Bot, Check, Copy, Database, Download, FileJson, FileUp, History, ListChecks, MessageSquare, Play, Power, PlusCircle, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Timer, Trash2, User, UserCheck } from "lucide-react";
+import { AlertTriangle, Bot, Check, Copy, Database, Download, FileJson, FileUp, History, ListChecks, MessageSquare, Mic, MicOff, Play, Power, PlusCircle, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Timer, Trash2, User, UserCheck } from "lucide-react";
 import "./styles.css";
 
 const API = "http://127.0.0.1:8000";
 const SAP_TABLES = ["MAPL", "PLKO", "PLPO", "CRHD", "MAST", "STKO", "STAS", "STPO"];
+
+const SUGGESTED_RULES = [
+  {
+    id: "suggest_missing_work_center",
+    name: "Missing Work Center",
+    category: "Routing",
+    categoryColor: "#dc2626",
+    description: "Operations without a work center break capacity planning",
+    rule_text: "Flag all routing operations where the work center object ID is missing or blank",
+  },
+  {
+    id: "suggest_zero_component_qty",
+    name: "Zero Component Quantity",
+    category: "BOM",
+    categoryColor: "#2563eb",
+    description: "Zero-quantity components are ignored by MRP, causing shortages",
+    rule_text: "Find all BOM components where the component quantity is zero, negative, or missing",
+  },
+  {
+    id: "suggest_missing_uom",
+    name: "Missing Unit of Measure",
+    category: "BOM",
+    categoryColor: "#2563eb",
+    description: "Blank UoM breaks procurement and costing calculations",
+    rule_text: "Find BOM items where the component unit of measure is blank or missing",
+  },
+  {
+    id: "suggest_excessive_scrap",
+    name: "Excessive Scrap %",
+    category: "BOM",
+    categoryColor: "#2563eb",
+    description: "Scrap above 50% is almost always a data entry error",
+    rule_text: "Flag BOM components where the component scrap percentage is greater than 50",
+  },
+  {
+    id: "suggest_zero_standard_times",
+    name: "Zero Standard Times",
+    category: "Routing",
+    categoryColor: "#dc2626",
+    description: "Operations with no standard times are invisible to costing",
+    rule_text: "Flag routing operations where all three standard values VGW01, VGW02, and VGW03 are zero and the operation is not a final inspection",
+  },
+];
+
+const SAMPLE_RULES_DROPDOWN = [
+  // ── Routing checks ──────────────────────────────────────────────────────────
+  { label: "[Routing] Work center missing on operation",         text: "Find routing operations where the work center is missing or blank" },
+  { label: "[Routing] Final inspection — no employees or time",  text: "Find final inspection operations (ENDPRUEFUNG) where the employee count is zero and all standard times are zero" },
+  { label: "[Routing] All standard times zero (non-final ops)",  text: "Flag non-final-inspection routing operations where VGW01, VGW02, and VGW03 are all zero" },
+  { label: "[Routing] Base quantity zero or missing",            text: "Find routing operations where the base quantity is zero or missing" },
+  { label: "[Routing] Employee count zero (non-final ops)",      text: "Find routing operations where the employee count is zero, excluding final inspection" },
+  { label: "[Routing] Employee count negative",                  text: "Find routing operations where the number of employees is negative" },
+  { label: "[Routing] Employee count above 10",                  text: "Find routing operations where the employee count is greater than 10" },
+  { label: "[Routing] Operation short text missing",             text: "Find routing operations where the operation text is blank or missing" },
+  { label: "[Routing] Employee count inconsistent by work center", text: "Find work centers where the employee count is inconsistent across different routing groups" },
+  { label: "[Routing] Base quantity inconsistent within routing group", text: "Find routing groups where the base quantity is inconsistent across operations" },
+  { label: "[Routing] Standard value VGW01 above 100",           text: "Flag routing operations where the standard value VGW01 exceeds 100" },
+  { label: "[Routing] Standard value VGW01 above 50",            text: "Flag routing operations where the standard value VGW01 exceeds 50" },
+  // ── BOM checks ──────────────────────────────────────────────────────────────
+  { label: "[BOM] Component quantity zero",                      text: "Find BOM components where the component quantity is zero" },
+  { label: "[BOM] Component quantity negative",                  text: "Find BOM components where the component quantity is negative" },
+  { label: "[BOM] Component quantity above 10,000",              text: "Find BOM components where the component quantity is greater than 10000" },
+  { label: "[BOM] Component quantity above 1,000",               text: "Find BOM components where the component quantity exceeds 1000" },
+  { label: "[BOM] Unit of measure blank or missing",             text: "Find BOM items where the unit of measure is blank or missing" },
+  { label: "[BOM] Component scrap above 50%",                    text: "Find BOM components where the component scrap percentage is greater than 50" },
+  { label: "[BOM] Component scrap above 25%",                    text: "Find BOM components where the component scrap percentage is greater than 25" },
+  { label: "[BOM] Component scrap zero or missing",              text: "Find BOM components where the component scrap is zero" },
+  { label: "[BOM] Component scrap negative",                     text: "Find BOM components where the component scrap is negative" },
+  { label: "[BOM] Operation scrap above 50%",                    text: "Find BOM components where the operation scrap percentage is greater than 50" },
+  { label: "[BOM] Operation scrap zero or missing",              text: "Find BOM components where the operation scrap is zero" },
+  { label: "[BOM] Operation scrap negative",                     text: "Find BOM components where the operation scrap is negative" },
+  { label: "[BOM] Component material number missing",            text: "Find BOM items where the component material number is missing or blank" },
+];
 
 function authHeaders() {
   // Optional shared secret: only sent if the user set one (backend requires it
@@ -34,7 +107,7 @@ async function api(path, options = {}) {
     payload = text;
   }
   if (!res.ok) {
-    const detail = payload?.detail || payload?.message || payload;
+    const detail = payload?.detail?.message || payload?.detail || payload?.message || payload;
     throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
   }
   return payload;
@@ -134,6 +207,7 @@ function App() {
   const [report, setReport] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [uploadResult, setUploadResult] = useState(null);
 
   const load = async () => {
     setError("");
@@ -203,6 +277,7 @@ function App() {
   const upload = async (event) => {
     const files = Array.from(event.target.files || []);
     if (!files.length) return;
+    const fileNames = files.map((f) => `${f.name} (${(f.size / 1024).toFixed(0)} KB)`).join(", ");
     const form = new FormData();
     for (const file of files) {
       const name = file.name.toLowerCase();
@@ -210,11 +285,14 @@ function App() {
     }
     setBusy(true);
     setError("");
+    setUploadResult({ uploading: true, fileNames });
     try {
-      await api("/upload", { method: "POST", body: form });
+      const result = await api("/upload", { method: "POST", body: form });
+      setUploadResult({ success: true, fileNames, routing_rows: result?.routing_rows ?? 0, bom_rows: result?.bom_rows ?? 0 });
       await load();
     } catch (e) {
       setError(e.message);
+      setUploadResult({ error: e.message });
     } finally {
       setBusy(false);
     }
@@ -227,7 +305,7 @@ function App() {
     <main>
       <header className="topbar">
         <div>
-          <h1>Wieland Data Validation Agent</h1>
+          <h1>Routing Guard</h1>
           <p>Self-service, read-only SAP routing/BOM validation from Databricks-style Excel exports.</p>
         </div>
         <div className="actions">
@@ -251,6 +329,20 @@ function App() {
       </header>
 
       {error && <div className="error">{error}</div>}
+      {uploadResult?.uploading && (
+        <div className="uploadBanner uploadBannerInfo">
+          <RefreshCw size={15} className="spinIcon" />
+          <span>Uploading and loading data… {uploadResult.fileNames}</span>
+        </div>
+      )}
+      {uploadResult?.success && (
+        <div className="uploadBanner uploadBannerSuccess">
+          <Check size={15} />
+          <span>Data loaded — {uploadResult.routing_rows} routing rows, {uploadResult.bom_rows} BOM rows</span>
+          <button type="button" className="ghostBtn" onClick={() => { setTab("results"); setUploadResult(null); }}>Go to Results →</button>
+          <button type="button" className="ghostBtn" onClick={() => setUploadResult(null)} aria-label="Dismiss">×</button>
+        </div>
+      )}
 
       <nav className="tabs">
         <button className={tab === "dashboard" ? "active" : ""} onClick={() => setTab("dashboard")}><Database size={16} /> Dashboard</button>
@@ -267,7 +359,8 @@ function App() {
         {tab === "schema" && <SchemaExplorer schema={schema} />}
         {tab === "rules" && <Rules rules={rules} />}
         {tab === "create" && <CreateRule onCreated={load} />}
-        {tab === "ask" && <AskAnything />}
+        {/* AskAnything stays mounted so chat history survives tab switches. Hidden via CSS when inactive. */}
+        <div style={{ display: tab === "ask" ? "contents" : "none" }}><AskAnything /></div>
         {tab === "governance" && <Governance governance={governance} onChange={load} />}
         {tab === "results" && <Results issues={issues} />}
       </div>
@@ -346,10 +439,12 @@ function CreateRule({ onCreated }) {
   const [busy, setBusy] = useState(false);
   const [approving, setApproving] = useState(false);
   const [localError, setLocalError] = useState("");
+  const [approveMsg, setApproveMsg] = useState("");
 
   const createRule = async () => {
     setBusy(true);
     setLocalError("");
+    setApproveMsg("");
     setResult(null);
     try {
       const payload = await api("/generate-rule-from-text", {
@@ -370,10 +465,19 @@ function CreateRule({ onCreated }) {
     if (!result?.rule_id) return;
     setApproving(true);
     setLocalError("");
+    setApproveMsg("");
     try {
       await api(`/rules/${result.rule_id}/activate`, { method: "POST" });
       setResult((prev) => ({ ...prev, status: "active" }));
+      // Always reload rules/governance so UI reflects the activation.
       await onCreated();
+      // Run all validations so the new rule appears in Results immediately.
+      try {
+        await api("/run-all", { method: "POST" });
+        setApproveMsg("Rule activated and results updated — check the Results tab.");
+      } catch {
+        setApproveMsg("Rule activated. Run validation manually to see results.");
+      }
     } catch (e) {
       setLocalError(e.message);
     } finally {
@@ -388,7 +492,34 @@ function CreateRule({ onCreated }) {
     <section className="createGrid">
       <div className="panel">
         <h2>Create validation rule</h2>
-        <label className="fieldLabel" htmlFor="ruleText">Plain-English validation idea</label>
+        <p className="fieldLabel" style={{ marginTop: 8, marginBottom: 6 }}>Quick starts — click to pre-fill</p>
+        <div className="suggestScroll">
+          {SUGGESTED_RULES.map((rule) => (
+            <button
+              key={rule.id}
+              type="button"
+              className="suggestCard"
+              onClick={() => setRuleText(rule.rule_text)}
+            >
+              <span className="suggestBadge" style={{ background: rule.categoryColor }}>{rule.category}</span>
+              <strong className="suggestName">{rule.name}</strong>
+              <span className="suggestDesc">{rule.description}</span>
+              <span className="suggestCta">Use this →</span>
+            </button>
+          ))}
+        </div>
+        <label className="fieldLabel" htmlFor="sampleDropdown" style={{ marginTop: 14, marginBottom: 4 }}>Or pick from 25 sample test cases</label>
+        <select
+          id="sampleDropdown"
+          defaultValue=""
+          onChange={(e) => { if (e.target.value) setRuleText(e.target.value); e.target.value = ""; }}
+        >
+          <option value="" disabled>— select a sample rule to pre-fill —</option>
+          {SAMPLE_RULES_DROPDOWN.map((s, i) => (
+            <option key={i} value={s.text}>{s.label}</option>
+          ))}
+        </select>
+        <label className="fieldLabel" htmlFor="ruleText" style={{ marginTop: 12 }}>Plain-English validation idea</label>
         <textarea
           id="ruleText"
           value={ruleText}
@@ -418,7 +549,8 @@ function CreateRule({ onCreated }) {
             </button>
           )}
         </div>
-        <p className="fieldHint">New rules are saved as <strong>drafts</strong> and only run after you approve them.</p>
+        <p className="fieldHint">New rules are saved as <strong>drafts</strong> and only run after you approve them. Approving auto-runs all validations.</p>
+        {approveMsg && <div className="uploadBanner uploadBannerSuccess" style={{ marginTop: 8 }}><Check size={14} /><span>{approveMsg}</span></div>}
         {localError && <div className="error">{localError}</div>}
       </div>
 
@@ -616,8 +748,65 @@ function AskAnything() {
   const [modelDraft, setModelDraft] = useState("");
   const [modelBusy, setModelBusy] = useState(false);
   const [modelMsg, setModelMsg] = useState(null);
+  const [listening, setListening] = useState(false);
   const threadRef = useRef(null);
   const inputRef = useRef(null);
+  const recognitionRef = useRef(null);
+
+  const SpeechRecognition = typeof window !== "undefined"
+    ? (window.SpeechRecognition || window.webkitSpeechRecognition)
+    : null;
+
+  const toggleVoice = () => {
+    if (!SpeechRecognition) return;
+
+    if (listening) {
+      recognitionRef.current?.stop();
+      return;
+    }
+
+    const rec = new SpeechRecognition();
+    rec.continuous = false;
+    rec.interimResults = true;
+    rec.lang = navigator.language || "en-US";
+
+    const baseText = question;
+    let accumulated = "";
+    let lastInterim = "";
+
+    rec.onstart = () => setListening(true);
+
+    rec.onresult = (e) => {
+      let finalPart = "";
+      let interimPart = "";
+      for (let i = 0; i < e.results.length; i++) {
+        if (e.results[i].isFinal) {
+          finalPart += e.results[i][0].transcript;
+        } else {
+          interimPart += e.results[i][0].transcript;
+        }
+      }
+      accumulated = finalPart;
+      lastInterim = interimPart;
+      const next = (baseText ? baseText + " " : "") + accumulated + interimPart;
+      setQuestion(next.trimStart());
+      if (inputRef.current) autoGrow(inputRef.current);
+    };
+
+    rec.onend = () => {
+      setListening(false);
+      recognitionRef.current = null;
+      if (inputRef.current) inputRef.current.focus();
+    };
+
+    rec.onerror = () => {
+      setListening(false);
+      recognitionRef.current = null;
+    };
+
+    recognitionRef.current = rec;
+    rec.start();
+  };
 
   useEffect(() => {
     api("/llm-status")
@@ -825,6 +1014,17 @@ function AskAnything() {
           disabled={!llm?.available}
           placeholder={llm?.available ? "Ask a question…  (Enter to send, Shift+Enter for a new line)" : "Set OPENROUTER_API_KEY to start asking…"}
         />
+        {SpeechRecognition && (
+          <button
+            type="button"
+            className={`micBtn${listening ? " micBtn--on" : ""}`}
+            onClick={toggleVoice}
+            title={listening ? "Stop recording" : "Speak your question"}
+            disabled={!llm?.available}
+          >
+            {listening ? <MicOff size={18} /> : <Mic size={18} />}
+          </button>
+        )}
         <button className="primary" onClick={() => send()} disabled={busy || !question.trim() || !llm?.available}>
           <Send size={18} /> {busy ? "Thinking" : "Send"}
         </button>
@@ -1002,11 +1202,17 @@ function Rules({ rules }) {
 }
 
 function Results({ issues }) {
-  const exportCsv = () => {
-    window.location.href = `${API}/report/export`;
+  const exportCsv = async () => {
+    try {
+      const res = await fetch(`${API}/report/export`, { headers: authHeaders() });
+      const text = await res.text();
+      downloadFile("routing_guard_report.csv", text, "text/csv");
+    } catch (e) {
+      alert("CSV export failed: " + e.message);
+    }
   };
   const exportJson = () => {
-    downloadFile("wieland_validation_issues.json", JSON.stringify(issues, null, 2), "application/json");
+    downloadFile("routing_guard_issues.json", JSON.stringify(issues, null, 2), "application/json");
   };
 
   return (
@@ -1071,4 +1277,31 @@ function Results({ issues }) {
   );
 }
 
-createRoot(document.getElementById("root")).render(<App />);
+class ErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+  static getDerivedStateFromError(error) {
+    return { hasError: true, error };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div style={{ padding: "2rem", textAlign: "center", color: "#dc2626" }}>
+          <h2>Something went wrong</h2>
+          <p style={{ color: "#64748b", marginTop: "0.5rem" }}>{this.state.error?.message}</p>
+          <button
+            onClick={() => this.setState({ hasError: false, error: null })}
+            style={{ marginTop: "1rem", padding: "0.5rem 1rem", background: "#2563eb", color: "#fff", border: "none", borderRadius: "6px", cursor: "pointer" }}
+          >
+            Try Again
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+createRoot(document.getElementById("root")).render(<ErrorBoundary><App /></ErrorBoundary>);
