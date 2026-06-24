@@ -126,6 +126,23 @@ CRITICAL COLUMN DISAMBIGUATION (how to map business terms to column names):
 - "activity type" / "cost activity" → Activity_Type_PLPO_LAR01/LAR02/LAR03 (VARCHAR)
 - "plant" → Plant_MAPL_WERKS or Plant_PLPO_WERKS (BIGINT)
 
+GERMAN TERMINOLOGY MAPPING — CRITICAL FOR GERMAN-LANGUAGE QUESTIONS:
+!! WARNING: "Arbeitsplan" (routing) vs "Arbeitsplatz" (work center) are DIFFERENT things !!
+- "Arbeitsplan" / "Arbeitspläne" / "Arbeitsplane" = ROUTING PLAN (SAP: PLKO/PLPO)
+  → To list routings: SELECT DISTINCT Group_PLKO_PLNNR, Description_PLKO_KTEXT FROM routing ORDER BY Description_PLKO_KTEXT LIMIT 200
+  → NEVER use Work_center_CRHD_ARBPL to answer a question about "Arbeitspläne"
+- "Arbeitsplatz" / "Arbeitsplätze" = WORK CENTER (SAP: CRHD, column ARBPL)
+  → Work_center_CRHD_ARBPL (VARCHAR) — the code "ARBPL" in the column name stands for ARBeitsPLatz (work center), NOT ARBeitsPLan (routing)
+- "Vorgang" / "Vorgänge" = OPERATION / ACTIVITY → Activity_PLPO_VORNR (BIGINT)
+- "Vorgangstext" / "Vorgangsbeschreibung" = OPERATION TEXT → Operation_short_text_PLPO_LTXA1 (VARCHAR)
+- "Beschreibung" = DESCRIPTION → Description_PLKO_KTEXT (routing description, VARCHAR)
+- "Materialnummer" / "Material" = MATERIAL NUMBER → Material_MAPL_MATNR (BIGINT)
+- "Mitarbeiter" / "Anzahl Mitarbeiter" = EMPLOYEES → Number_of_employees_PLPO_ANZMA (DOUBLE)
+- "Standardwert" / "Rüstzeit" / "Bearbeitungszeit" = STANDARD VALUE / SETUP / RUN TIME → Standard_Value_PLPO_VGW01/VGW02/VGW03
+- "Endprüfung" / "Abschlussprüfung" = FINAL INSPECTION → Operation_short_text_PLPO_LTXA1 LIKE '%ENDPRUEFUNG%' OR LIKE '%ENDPRÜFUNG%'
+- "Werk" / "Betrieb" = PLANT → Plant_MAPL_WERKS or Plant_PLPO_WERKS (BIGINT)
+- "Liste der Arbeitspläne" = list of routings → SELECT DISTINCT Group_PLKO_PLNNR, Description_PLKO_KTEXT FROM routing ORDER BY Description_PLKO_KTEXT LIMIT 200
+
 COMMON VALIDATION ISSUES AND BUSINESS LOGIC:
 - Final inspection ops (LTXA1 LIKE '%ENDPRUEFUNG%' or '%ENDPRÜFUNG%' or '%FINAL INSPECTION%') must have non-zero ANZMA and at least one non-zero VGW value
 - Object_ID_PLPO_ARBID should never be NULL for internal operations (STEUS='PP01')

@@ -107,7 +107,7 @@ async function api(path, options = {}) {
     payload = text;
   }
   if (!res.ok) {
-    const detail = payload?.detail || payload?.message || payload;
+    const detail = payload?.detail?.message || payload?.detail || payload?.message || payload;
     throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
   }
   return payload;
@@ -444,6 +444,7 @@ function CreateRule({ onCreated }) {
   const createRule = async () => {
     setBusy(true);
     setLocalError("");
+    setApproveMsg("");
     setResult(null);
     try {
       const payload = await api("/generate-rule-from-text", {
@@ -507,7 +508,7 @@ function CreateRule({ onCreated }) {
             </button>
           ))}
         </div>
-        <label className="fieldLabel" htmlFor="sampleDropdown" style={{ marginTop: 14, marginBottom: 4 }}>Or pick from 24 sample test cases</label>
+        <label className="fieldLabel" htmlFor="sampleDropdown" style={{ marginTop: 14, marginBottom: 4 }}>Or pick from 25 sample test cases</label>
         <select
           id="sampleDropdown"
           defaultValue=""
