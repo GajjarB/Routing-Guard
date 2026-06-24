@@ -17,3 +17,5 @@ node_modules/
 
 # Playwright local artifacts
 .playwright-cli/
+data/*.xlsx
+"current session memory for future work.txt"

@@ -1,0 +1,37 @@
+A table containing routing information.
+It contain information from four core routing tables, one work center table and one quality table.
+It contain information from the PLKO table which is the Routing Header it contains routing header information
+It contain information from the MAPL table which Links materials to their routings.
+It contain information from the PLPO table which is the Routing Operations it contains the operations for each routing
+It contains the following fields:
+- Material_MAPL_MATNR — Material number
+- Group_Counter_MAPL_PLNAL — Routing group and group counter
+- Task_List_Type_MAPL_PLNTY — Task list type (N=routing, R=rate routing, S=reference operation set, etc.)
+- Plant_MAPL_WERKS — Plant
+- Valid_From_MAPL_DATUV — Valid from
+- Supplier_MAPL_LIFNR — Supplier (for subcontracting or sales routings)
+- Sales_document_MAPL_VBELN — Sales document
+- WBS_Element_MAPL_PSPNR — WBS element (for project manufacturing)
+- Routing_Version_MAPL_VERSN — Routing version
+- Group_PLKO_PLNNR — Routing group
+- Group_Counter_PLKO_PLNAL — Routing group counter
+- Task_List_Type_PLKO_PLNTY — Task list type
+- Usage_PLKO_VERWE — Usage (production, plant maintenance, etc.)
+- Overall_Status_PLKO_STATU — Overall status
+- Task_List_Unit_PLKO_PLNME — Task list unit
+- Lot_Size_Range_PLKO_LOSVN and PLKO_LOSBS — Lot
+- Size_Range_PLKO_LOSVN and PLKO_LOSBS — Lot size range
+- Planner_Group_PLKO_VAGRP — Planner group
+- Description_PLKO_KTEXT — Description
+- Maintenance_Strategy_PLKO_STRAT — Maintenance strategy (PM routings)
+- Planning_Plant_PLKO_IWERK and PLKO_ISTRU — Planning plant and assembly
+- Linked_BOM_PLKO_STLNR, PLKO_STLAL, and PLKO_STLTY — Linked BOM (routing can reference a BOM)
+- Controlling_Area_PLKO_KOKRS — Controlling area
+- Base_Quantity_PLKO_BMSCH, PLKO_MEINH, PLKO_UMREZ, and PLKO_UMREN — Base quantity, unit, and conversion
+- Routing_Version_PLKO_VERSN — Routing version
+- Activity_PLPO_VORNR — Operation/activity number (e.g. 0010, 0020)
+- Control_key_PLPO_STEUS — Control key (determines if op is internal, external, milestone, etc.)
+- Plng_Work_Center_Grp_PLKO_ARBID — Work center object ID
+- Plant_PLPO_WERKS — Plant
+- Operation_short_text_PLPO_LTXA1 — Operation short text
+- Description_PLPO_LTXA2 — Operation description

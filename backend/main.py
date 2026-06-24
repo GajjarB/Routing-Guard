@@ -920,6 +920,19 @@ def catalog_columns() -> dict[str, list[str]]:
     return {table: sorted(existing_columns(table)) for table in TABLES}
 
 
+def catalog_with_types() -> dict[str, dict[str, str]]:
+    """{table: {column_name: duckdb_type}} — used to give the LLM accurate type info."""
+    result: dict[str, dict[str, str]] = {}
+    for table in TABLES:
+        with con() as db:
+            try:
+                rows = db.execute(f"DESCRIBE {table}").fetchall()
+                result[table] = {r[0]: r[1] for r in rows}
+            except duckdb.CatalogException:
+                result[table] = {}
+    return result
+
+
 def normalize_col(col: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]", "_", str(col).strip())
 
@@ -1682,19 +1695,24 @@ def ask(request: AskRequest) -> dict[str, Any]:
     """
     ensure_data_loaded()
     catalog = catalog_columns()
+    col_types = catalog_with_types()
+    history = [turn.model_dump() for turn in request.history]
     # Only a relevant slice of the catalog is sent to the model (speed); the full
     # catalog still governs validation in validate_query.
-    model_catalog = select_relevant_columns(request.question, catalog, [t.model_dump() for t in request.history])
-    history = [turn.model_dump() for turn in request.history]
+    model_catalog = select_relevant_columns(request.question, catalog, history)
+    # Pass only the types for the columns actually sent to the model.
+    model_types = {
+        table: {col: col_types.get(table, {}).get(col, "") for col in cols}
+        for table, cols in model_catalog.items()
+    }
     try:
-        raw_sql = generate_sql(request.question, model_catalog, history)
+        raw_sql = generate_sql(request.question, model_catalog, history, model_types)
     except AskError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     try:
         safe_sql = validate_query(raw_sql)
     except HTTPException as exc:
-        # Surface the offending SQL so the user can rephrase.
         detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
         raise HTTPException(status_code=400, detail={"message": detail, "generated_sql": raw_sql}) from exc
 
@@ -1704,7 +1722,7 @@ def ask(request: AskRequest) -> dict[str, Any]:
         # Many failures are model SQL-quality errors (type/binder). Give the model
         # one chance to repair the query using the real DuckDB error message.
         try:
-            raw_sql = repair_sql(request.question, raw_sql, str(exc), model_catalog)
+            raw_sql = repair_sql(request.question, raw_sql, str(exc), model_catalog, model_types)
             safe_sql = validate_query(raw_sql)
             rows = data_source().rows(safe_sql)
         except AskError as repair_exc:
@@ -1742,8 +1760,13 @@ def ask_stream(request: AskRequest) -> StreamingResponse:
     """
     ensure_data_loaded()
     catalog = catalog_columns()
+    col_types = catalog_with_types()
     history = [turn.model_dump() for turn in request.history]
     model_catalog = select_relevant_columns(request.question, catalog, history)
+    model_types = {
+        table: {col: col_types.get(table, {}).get(col, "") for col in cols}
+        for table, cols in model_catalog.items()
+    }
     question = request.question
 
     def stages():
@@ -1752,7 +1775,7 @@ def ask_stream(request: AskRequest) -> StreamingResponse:
         # 1) Write SQL.
         yield _sse({"type": "stage", "stage": "writing_sql", "label": "Writing the SQL query"})
         try:
-            raw_sql = generate_sql(question, model_catalog, history)
+            raw_sql = generate_sql(question, model_catalog, history, model_types)
         except AskError as exc:
             yield _sse({"type": "error", "message": str(exc)})
             yield _sse({"type": "done"})
@@ -1771,7 +1794,7 @@ def ask_stream(request: AskRequest) -> StreamingResponse:
         except DataSourceError as exc:
             yield _sse({"type": "stage", "stage": "repairing", "label": "Fixing the query and retrying"})
             try:
-                raw_sql = repair_sql(question, raw_sql, str(exc), model_catalog)
+                raw_sql = repair_sql(question, raw_sql, str(exc), model_catalog, model_types)
                 yield _sse({"type": "sql", "sql": raw_sql.strip()})
                 rows = data_source().rows(validate_query(raw_sql))
             except (AskError, HTTPException, DataSourceError) as repair_exc:

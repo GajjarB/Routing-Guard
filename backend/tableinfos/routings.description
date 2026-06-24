@@ -1,61 +1,150 @@
 A table containing SAP routing information for Wieland manufacturing operations.
-Combined from four core SAP routing tables (MAPL, PLKO, PLAS, PLPO) plus one work center table (CRHD) and one quality table (PLMK).
+Combined from six core SAP tables: MAPL, PLKO, PLAS, PLPO, CRHD (work center), PLMK (quality/inspection characteristics).
 
 SAP TABLE CONTEXT:
 - MAPL: Links materials to their routings (Material-to-Task-List assignment)
 - PLKO: Routing Header — one record per routing, holds header-level metadata
 - PLAS: Routing Sequence — defines the sequence of operations
-- PLPO: Routing Operations — one record per operation step, the richest table
+- PLPO: Routing Operations — one record per operation step, the richest and most important table
+- CRHD: Work Center — work center master data (department, machine, cost center)
+- PLMK: Inspection Characteristics — quality inspection points on operations
+
+ACTUAL DUCKDB COLUMN TYPES FOR KEY COLUMNS:
+Numeric (BIGINT/DOUBLE) — compare directly, never apply UPPER/TRIM:
+- Material_MAPL_MATNR → BIGINT
+- Group_PLPO_PLNNR → BIGINT (routing group at operation level)
+- Group_PLKO_PLNNR → BIGINT (routing group at header level, same value as Group_PLPO_PLNNR)
+- Activity_PLPO_VORNR → BIGINT (operation number: 10, 20, 30...)
+- Object_ID_PLPO_ARBID → BIGINT (work center object ID; NULL means no work center assigned)
+- Object_ID_CRHD_OBJID → BIGINT (work center object ID in CRHD, matches Object_ID_PLPO_ARBID)
+- Standard_Value_PLPO_VGW01 → BIGINT (standard value 1 / machine time)
+- Standard_Value_PLPO_VGW02 → DOUBLE (standard value 2 / run time)
+- Standard_Value_PLPO_VGW03 → BIGINT (standard value 3 / teardown time)
+- Standard_Value_PLPO_VGW04 → BIGINT
+- Standard_Value_PLPO_VGW05 → BIGINT
+- Standard_Value_PLPO_VGW06 → BIGINT
+- Number_of_employees_PLPO_ANZMA → DOUBLE (employee count)
+- Base_Quantity_PLPO_BMSCH → BIGINT (operation base quantity)
+- Base_Quantity_PLKO_BMSCH → BIGINT (header base quantity)
+- Overall_Status_PLKO_STATU → BIGINT (4=released for production)
+- Usage_PLKO_VERWE → BIGINT (1=production, 4=plant maintenance)
+- Plant_MAPL_WERKS → BIGINT
+- Plant_PLPO_WERKS → BIGINT
+- Lot_Size_From_PLKO_LOSVN → BIGINT
+- Lot_Size_To_PLKO_LOSBS → BIGINT
+
+Text (VARCHAR) — use UPPER(TRIM(COALESCE(col, ''))) for comparisons:
+- Operation_short_text_PLPO_LTXA1 → VARCHAR (e.g. 'ENDPRUEFUNG', 'Schweissen', 'Lackieren')
+- Control_key_PLPO_STEUS → VARCHAR ('PP01'=internal, 'PP02'=external/subcontract, 'PP03'=milestone)
+- Activity_Type_PLPO_LAR01 → VARCHAR (activity type 1 for costing)
+- Activity_Type_PLPO_LAR02 → VARCHAR (activity type 2 for costing)
+- Activity_Type_PLPO_LAR03 → VARCHAR (activity type 3 for costing)
+- Standard_Value_Unit_PLPO_VGE01 → VARCHAR (unit: 'MIN', 'H', 'S')
+- Standard_Value_Unit_PLPO_VGE02 → VARCHAR
+- Standard_Value_Unit_PLPO_VGE03 → VARCHAR
+- Description_PLKO_KTEXT → VARCHAR (routing description)
+- Task_List_Type_PLPO_PLNTY → VARCHAR ('N'=routing, 'R'=rate routing)
+- Task_List_Type_MAPL_PLNTY → VARCHAR
+- Material_Description_E_MAKT_MAKTX_MAPL → VARCHAR (English material description)
+- Material_Description_D_MAKT_MAKTX_MAPL → VARCHAR (German material description)
+- Work_center_CRHD_ARBPL → VARCHAR (work center name/code)
+- Standard_Value_Key_CRHD_VGWTS → VARCHAR (standard value key on work center)
+- Planner_Group_PLKO_VAGRP → VARCHAR
+
+Timestamps (TIMESTAMP_NS / TIMESTAMP) — use date functions:
+- Valid_From_MAPL_DATUV, Valid_to_MAPL_VALIDTO, Created_On_MAPL_ANDAT, Changed_On_MAPL_AEDAT
+- Valid_From_PLKO_DATUV, Valid_to_PLKO_VALIDTO
+- Valid_From_PLPO_DATUV, Valid_to_PLPO_VALIDTO
 
 KEY FIELDS AND MEANINGS:
-Material identification:
-- Material_MAPL_MATNR — Material number (the finished product)
-- Plant_MAPL_WERKS — Plant where the routing is valid
-- Routing_Version_MAPL_VERSN — Routing version (allows multiple versions per material)
+
+Material identification (MAPL):
+- Material_MAPL_MATNR — Material number (BIGINT, the finished product)
+- Plant_MAPL_WERKS — Plant where routing is valid (BIGINT)
+- Routing_Version_MAPL_VERSN — Routing version (DOUBLE)
+- Material_Description_E_MAKT_MAKTX_MAPL — English material description (VARCHAR)
+- Material_Description_D_MAKT_MAKTX_MAPL — German material description (VARCHAR)
+- Material_and_Material_Description_MAPL — Combined material + description (VARCHAR)
+- Deletion_Indicator_MAPL_LOEKZ — Deletion indicator for assignment (VARCHAR)
 
 Routing header (PLKO):
-- Group_PLPO_PLNNR — Routing group number (groups related routings)
-- Group_Counter_PLKO_PLNAL — Group counter (sub-identifier within a group)
-- Usage_PLKO_VERWE — Usage (1=production, 4=plant maintenance, etc.)
-- Overall_Status_PLKO_STATU — Status (4=released for production)
-- Base_Quantity_PLKO_BMSCH — Base quantity the routing is designed for (e.g., 1 PC or 1000 PC)
-- Description_PLKO_KTEXT — Routing description text
+- Group_PLKO_PLNNR — Routing group number (BIGINT, groups related routings)
+- Group_PLPO_PLNNR — Routing group number at operation level (BIGINT, same value, use this for GROUP BY)
+- Base_Quantity_PLKO_BMSCH — Base quantity the routing is designed for (BIGINT, e.g. 1 or 1000)
+- Overall_Status_PLKO_STATU — Status (BIGINT: 4=released for production, 1=created)
+- Usage_PLKO_VERWE — Usage (BIGINT: 1=production, 4=plant maintenance)
+- Description_PLKO_KTEXT — Routing description text (VARCHAR)
+- Planner_Group_PLKO_VAGRP — Planner group responsible (VARCHAR)
+- Lot_Size_From_PLKO_LOSVN — Minimum lot size (BIGINT)
+- Lot_Size_To_PLKO_LOSBS — Maximum lot size (BIGINT)
 
-Operations (PLPO — most important for validation):
-- Activity_PLPO_VORNR — Operation/activity number (e.g., 0010, 0020, 0030 — sequential steps)
-- Control_key_PLPO_STEUS — Control key (PP01=internal, PP02=external, PP03=milestone, etc.)
-- Object_ID_PLPO_ARBID — Work center object ID (links to the machine/department doing the work)
-- Plant_PLPO_WERKS — Plant for the operation
-- Operation_short_text_PLPO_LTXA1 — Operation short text (e.g., "ENDPRUEFUNG", "Schweissen", "Lackieren")
-- Standard_Value_PLPO_VGW01 — Standard value 1 (machine time, setup time, or labor time depending on control key)
-- Standard_Value_PLPO_VGW02 — Standard value 2 (often run time)
-- Standard_Value_PLPO_VGW03 — Standard value 3 (often teardown time)
-- Number_of_employees_PLPO_ANZMA — Number of employees/persons assigned to this operation
-- Base_Quantity_PLPO_BMSCH — Operation base quantity (should normally match header base quantity)
+Operations (PLPO — richest table, use for most analysis):
+- Activity_PLPO_VORNR — Operation/activity number (BIGINT: 10, 20, 30... sequential steps within routing)
+- Control_key_PLPO_STEUS — Control key (VARCHAR: 'PP01'=internal, 'PP02'=external/subcontracting, 'PP03'=milestone)
+- Object_ID_PLPO_ARBID — Work center object ID (BIGINT, links to CRHD; NULL means no work center)
+- Plant_PLPO_WERKS — Plant for the operation (BIGINT)
+- Operation_short_text_PLPO_LTXA1 — Operation short text (VARCHAR: e.g. 'ENDPRUEFUNG', 'Schweissen')
+- Description_PLPO_LTXA2 — Operation long description (VARCHAR)
+- Standard_Value_PLPO_VGW01 — Standard value 1 / machine time (BIGINT, in unit VGE01)
+- Standard_Value_PLPO_VGW02 — Standard value 2 / run time (DOUBLE, in unit VGE02)
+- Standard_Value_PLPO_VGW03 — Standard value 3 / teardown time (BIGINT, in unit VGE03)
+- Standard_Value_PLPO_VGW04 — Standard value 4 (BIGINT)
+- Standard_Value_PLPO_VGW05 — Standard value 5 (BIGINT)
+- Standard_Value_PLPO_VGW06 — Standard value 6 (BIGINT)
+- Standard_Value_Unit_PLPO_VGE01 — Unit for VGW01 (VARCHAR: 'MIN', 'H', 'S')
+- Standard_Value_Unit_PLPO_VGE02 — Unit for VGW02 (VARCHAR)
+- Standard_Value_Unit_PLPO_VGE03 — Unit for VGW03 (VARCHAR)
+- Number_of_employees_PLPO_ANZMA — Number of employees/persons for this operation (DOUBLE)
+- Base_Quantity_PLPO_BMSCH — Operation base quantity (BIGINT, should match PLKO_BMSCH)
+- Activity_Type_PLPO_LAR01 — Activity type 1 (VARCHAR, links to cost center activity for costing)
+- Activity_Type_PLPO_LAR02 — Activity type 2 (VARCHAR)
+- Activity_Type_PLPO_LAR03 — Activity type 3 (VARCHAR)
+- Routing_Version_PLPO_VERSN — Routing version (DOUBLE)
+- Deletion_Indicator_PLPO_LOEKZ — Deletion indicator (DOUBLE: non-NULL/non-zero means soft-deleted)
 
-Additional important columns:
-- Activity_Type_PLPO_LAR01 — Activity type 1 (links to cost center activity for costing)
-- Activity_Type_PLPO_LAR02 — Activity type 2
-- Activity_Type_PLPO_LAR03 — Activity type 3
-- Routing_Version_PLPO_VERSN — Version identifier on the operation
-- Overall_Status_PLKO_STATU — Routing release status (4=released for production)
+Work center (CRHD):
+- Object_ID_CRHD_OBJID — Work center object ID (BIGINT, matches Object_ID_PLPO_ARBID)
+- Work_center_CRHD_ARBPL — Work center name/code (VARCHAR)
+- Plant_CRHD_WERKS — Plant (BIGINT)
+- Control_key_CRHD_STEUS — Default control key for this work center (VARCHAR)
+- Standard_Value_Key_CRHD_VGWTS — Standard value key (VARCHAR, defines VGW01-06 meaning)
+- Standard_Value_Unit_CRHD_VGE01 to VGE04 — Standard value units on work center (VARCHAR)
+
+CRITICAL COLUMN DISAMBIGUATION (how to map business terms to column names):
+- "routing group" → Group_PLPO_PLNNR (at operation level, best for GROUP BY) or Group_PLKO_PLNNR
+- "operation number" / "activity number" / "step" → Activity_PLPO_VORNR (BIGINT: 10, 20, 30...)
+- "material" / "product" → Material_MAPL_MATNR (BIGINT)
+- "material description" → Material_Description_E_MAKT_MAKTX_MAPL (VARCHAR, English)
+- "work center" (name) → Work_center_CRHD_ARBPL (VARCHAR)
+- "work center" (ID/link) → Object_ID_PLPO_ARBID (BIGINT)
+- "standard time" / "machine time" / "setup time" / "teardown time" → Standard_Value_PLPO_VGW01/VGW02/VGW03 (numeric)
+- "employees" / "headcount" / "workers" → Number_of_employees_PLPO_ANZMA (DOUBLE)
+- "final inspection" / "ENDPRUEFUNG" / "end check" → Operation_short_text_PLPO_LTXA1 containing 'ENDPRUEFUNG' or 'ENDPRÜFUNG'
+- "operation description" / "operation text" → Operation_short_text_PLPO_LTXA1 (VARCHAR)
+- "base quantity" → Base_Quantity_PLPO_BMSCH (operation level) or Base_Quantity_PLKO_BMSCH (header level)
+- "routing status" / "released" → Overall_Status_PLKO_STATU (BIGINT: 4=released)
+- "activity type" / "cost activity" → Activity_Type_PLPO_LAR01/LAR02/LAR03 (VARCHAR)
+- "plant" → Plant_MAPL_WERKS or Plant_PLPO_WERKS (BIGINT)
 
 COMMON VALIDATION ISSUES AND BUSINESS LOGIC:
-- Operations with LTXA1 containing "ENDPRUEFUNG", "ENDPRÜFUNG", or "FINAL INSPECTION" should have non-zero ANZMA and at least one non-zero VGW value
-- Object_ID_PLPO_ARBID should never be NULL for internal operations (STEUS=PP01)
-- Base quantities (PLKO_BMSCH vs PLPO_BMSCH) should be consistent within a routing group
-- ANZMA (employee count) should be consistent for the same work center across routing versions
-- Activity numbers (VORNR) should be unique within a routing group
+- Final inspection ops (LTXA1 LIKE '%ENDPRUEFUNG%' or '%ENDPRÜFUNG%' or '%FINAL INSPECTION%') must have non-zero ANZMA and at least one non-zero VGW value
+- Object_ID_PLPO_ARBID should never be NULL for internal operations (STEUS='PP01')
+- Base quantities PLKO_BMSCH and PLPO_BMSCH should be consistent within a routing group
+- ANZMA (employee count) should be consistent for the same work center (Object_ID_PLPO_ARBID) across routing versions
+- Activity numbers (Activity_PLPO_VORNR) should be unique within a routing group (Group_PLPO_PLNNR)
 - All three standard values (VGW01, VGW02, VGW03) being zero on a non-inspection operation means no costing is possible
 - Employee count above 10 per operation is unusual and likely a data entry error
 - Negative employee count is impossible and indicates corrupted data
-- Standard values above 100 are suspicious and likely unit errors (e.g., hours vs. minutes confusion)
+- Standard values above 100 are suspicious and may indicate hour vs minute confusion
 
-SQL TIPS FOR THIS TABLE:
-- Use TRY_CAST(Standard_Value_PLPO_VGW01 AS DOUBLE) for numeric comparisons (stored as text from Excel)
-- Use TRY_CAST(Number_of_employees_PLPO_ANZMA AS DOUBLE) for employee count comparisons
-- Use COALESCE(TRY_CAST(col AS DOUBLE), 0) to treat NULL as zero
-- Use UPPER(COALESCE(Operation_short_text_PLPO_LTXA1, '')) LIKE '%ENDPRUEFUNG%' to detect final inspection (covers both ü and ue spellings)
-- Use UPPER(COALESCE(Operation_short_text_PLPO_LTXA1, '')) LIKE '%ENDPRÜFUNG%' as second check for German umlaut spelling
+SQL TIPS — CRITICAL FOR CORRECT QUERIES:
+- BIGINT/DOUBLE columns are natively numeric — compare DIRECTLY: VGW01 > 0, ANZMA = 0, COALESCE(ANZMA, 0) = 0
+- NEVER apply UPPER(), TRIM(), LIKE, or string functions to BIGINT/DOUBLE columns
+- For VARCHAR string matching: UPPER(COALESCE(Operation_short_text_PLPO_LTXA1, '')) LIKE '%ENDPRUEFUNG%'
+- For German umlauts: check BOTH '%ENDPRUEFUNG%' (ue) AND '%ENDPRÜFUNG%' (ü)
+- For NULL-safe numeric zero check: COALESCE(Number_of_employees_PLPO_ANZMA, 0) = 0
+- For BIGINT zero check: COALESCE(Standard_Value_PLPO_VGW01, 0) = 0
 - Group by Group_PLPO_PLNNR for routing-group-level analysis
 - Group by Object_ID_PLPO_ARBID for work-center-level analysis
+- Work center name: use Work_center_CRHD_ARBPL (VARCHAR) for display, Object_ID_PLPO_ARBID (BIGINT) for joining
+- VGW01-03 are BIGINT/DOUBLE — compare like: Standard_Value_PLPO_VGW01 > 0 (no TRY_CAST needed)
