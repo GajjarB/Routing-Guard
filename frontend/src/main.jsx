@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { AlertTriangle, Bot, Check, Copy, Database, Download, FileJson, FileUp, History, ListChecks, MessageSquare, Play, Power, PlusCircle, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Timer, Trash2, User, UserCheck } from "lucide-react";
+import { AlertTriangle, Bot, Check, Copy, Database, Download, FileJson, FileUp, History, ListChecks, MessageSquare, Mic, MicOff, Play, Power, PlusCircle, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Timer, Trash2, User, UserCheck } from "lucide-react";
 import "./styles.css";
 
 const API = "http://127.0.0.1:8000";
@@ -748,8 +748,65 @@ function AskAnything() {
   const [modelDraft, setModelDraft] = useState("");
   const [modelBusy, setModelBusy] = useState(false);
   const [modelMsg, setModelMsg] = useState(null);
+  const [listening, setListening] = useState(false);
   const threadRef = useRef(null);
   const inputRef = useRef(null);
+  const recognitionRef = useRef(null);
+
+  const SpeechRecognition = typeof window !== "undefined"
+    ? (window.SpeechRecognition || window.webkitSpeechRecognition)
+    : null;
+
+  const toggleVoice = () => {
+    if (!SpeechRecognition) return;
+
+    if (listening) {
+      recognitionRef.current?.stop();
+      return;
+    }
+
+    const rec = new SpeechRecognition();
+    rec.continuous = false;
+    rec.interimResults = true;
+    rec.lang = navigator.language || "en-US";
+
+    const baseText = question;
+    let accumulated = "";
+    let lastInterim = "";
+
+    rec.onstart = () => setListening(true);
+
+    rec.onresult = (e) => {
+      let finalPart = "";
+      let interimPart = "";
+      for (let i = 0; i < e.results.length; i++) {
+        if (e.results[i].isFinal) {
+          finalPart += e.results[i][0].transcript;
+        } else {
+          interimPart += e.results[i][0].transcript;
+        }
+      }
+      accumulated = finalPart;
+      lastInterim = interimPart;
+      const next = (baseText ? baseText + " " : "") + accumulated + interimPart;
+      setQuestion(next.trimStart());
+      if (inputRef.current) autoGrow(inputRef.current);
+    };
+
+    rec.onend = () => {
+      setListening(false);
+      recognitionRef.current = null;
+      if (inputRef.current) inputRef.current.focus();
+    };
+
+    rec.onerror = () => {
+      setListening(false);
+      recognitionRef.current = null;
+    };
+
+    recognitionRef.current = rec;
+    rec.start();
+  };
 
   useEffect(() => {
     api("/llm-status")
@@ -957,6 +1014,17 @@ function AskAnything() {
           disabled={!llm?.available}
           placeholder={llm?.available ? "Ask a question…  (Enter to send, Shift+Enter for a new line)" : "Set OPENROUTER_API_KEY to start asking…"}
         />
+        {SpeechRecognition && (
+          <button
+            type="button"
+            className={`micBtn${listening ? " micBtn--on" : ""}`}
+            onClick={toggleVoice}
+            title={listening ? "Stop recording" : "Speak your question"}
+            disabled={!llm?.available}
+          >
+            {listening ? <MicOff size={18} /> : <Mic size={18} />}
+          </button>
+        )}
         <button className="primary" onClick={() => send()} disabled={busy || !question.trim() || !llm?.available}>
           <Send size={18} /> {busy ? "Thinking" : "Send"}
         </button>

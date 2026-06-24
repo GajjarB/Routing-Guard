@@ -876,6 +876,50 @@ button:hover:not(:disabled),
   flex-shrink: 0;
 }
 
+.micBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+  border: 1.5px solid #d1d5db;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #6b7280;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.micBtn:hover:not(:disabled) {
+  border-color: #1d6b4d;
+  color: #1d6b4d;
+  background: #f0faf6;
+}
+
+.micBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.micBtn--on {
+  border-color: #dc2626;
+  color: #ffffff;
+  background: #dc2626;
+  animation: micPulse 1.2s ease-in-out infinite;
+}
+
+.micBtn--on:hover:not(:disabled) {
+  border-color: #b91c1c;
+  background: #b91c1c;
+  color: #ffffff;
+}
+
+@keyframes micPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.4); }
+  50%       { box-shadow: 0 0 0 7px rgba(220, 38, 38, 0); }
+}
+
 /* Suggested rules quick-start bar */
 .suggestScroll {
   display: flex;
