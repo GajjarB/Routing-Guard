@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { AlertTriangle, Bot, Check, Copy, Database, Download, FileJson, FileUp, History, ListChecks, MessageSquare, Mic, MicOff, Play, Power, PlusCircle, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Timer, Trash2, User, UserCheck } from "lucide-react";
+import { AlertTriangle, Bot, Check, Copy, Database, Download, FileJson, FileUp, History, ListChecks, MessageSquare, Mic, MicOff, Play, Power, PlusCircle, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Timer, Trash2, User, UserCheck, Sidebar, Plus, Inbox, Shapes, Briefcase, Code, Palette } from "lucide-react";
 import "./styles.css";
 
 const API = "http://127.0.0.1:8000";
@@ -89,6 +89,18 @@ function authHeaders() {
     key = "";
   }
   return key ? { "X-API-Key": key } : {};
+}
+
+function formatWarningType(type) {
+  if (!type) return "";
+  const map = {
+    DUPLICATE_OR_OVERLAP_RESULT_SHAPE: "Duplicate Shape",
+    OVERLAP_SOURCE_FIELDS: "Shared Fields",
+    REDUNDANT_RULE: "Redundant Rule",
+    CONTRADICTION: "Contradiction",
+  };
+  if (map[type]) return map[type];
+  return type.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 async function api(path, options = {}) {
@@ -200,6 +212,24 @@ function Stat({ label, value, tone }) {
 }
 
 function App() {
+  const [sidebarExpanded, setSidebarExpanded] = useState(() => {
+    try {
+      return localStorage.getItem("sidebarExpanded") === "true";
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleSidebar = () => {
+    setSidebarExpanded((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("sidebarExpanded", String(next));
+      } catch {}
+      return next;
+    });
+  };
+
   const [tab, setTab] = useState("dashboard");
   const [schema, setSchema] = useState({});
   const [rules, setRules] = useState([]);
@@ -302,69 +332,170 @@ function App() {
   const issues = report?.issues || [];
 
   return (
-    <main>
-      <header className="topbar">
-        <div>
-          <h1>Routing Guard</h1>
-          <p>Self-service, read-only SAP routing/BOM validation from Databricks-style Excel exports.</p>
-        </div>
-        <div className="actions">
-          <label className="iconButton" title="Upload CA03/CS03 Excel">
-            <FileUp size={18} />
-            <input type="file" multiple accept=".xlsx,.xls" onChange={upload} />
-          </label>
-          <button className="iconButton" title="Refresh" onClick={load}>
-            <RefreshCw size={18} />
-          </button>
-          <button className="primary" onClick={runAll} disabled={busy}>
-            <Play size={18} /> {busy ? "Running" : "Run all"}
-          </button>
-          <button onClick={simulateScheduledRun} disabled={busy}>
-            <Timer size={18} /> Schedule sim
-          </button>
-          <button onClick={demoReset} disabled={busy}>
-            <RotateCcw size={18} /> Demo reset
+    <div className={`app-container ${sidebarExpanded ? "sidebar-expanded" : ""}`}>
+      <aside className={`sidebar ${sidebarExpanded ? "expanded" : ""}`}>
+        <div className="sidebar-top">
+          <button 
+            type="button" 
+            className="sidebar-logo" 
+            onClick={toggleSidebar} 
+            title={sidebarExpanded ? "Collapse Navigation" : "Expand Navigation"}
+          >
+            <Sidebar size={20} />
           </button>
         </div>
-      </header>
+        
+        <nav className="sidebar-nav">
+          <div className="nav-group top-group">
+            <button 
+              className={`nav-item ${tab === "dashboard" ? "active" : ""}`} 
+              onClick={() => setTab("dashboard")} 
+              title={sidebarExpanded ? "" : "Dashboard"}
+            >
+              <div className="nav-icon-wrapper">
+                <Briefcase size={20} />
+              </div>
+              {sidebarExpanded && <span className="nav-label">Dashboard</span>}
+              {!sidebarExpanded && <span className="sidebar-tooltip">Dashboard</span>}
+            </button>
 
-      {error && <div className="error">{error}</div>}
-      {uploadResult?.uploading && (
-        <div className="uploadBanner uploadBannerInfo">
-          <RefreshCw size={15} className="spinIcon" />
-          <span>Uploading and loading data… {uploadResult.fileNames}</span>
-        </div>
-      )}
-      {uploadResult?.success && (
-        <div className="uploadBanner uploadBannerSuccess">
-          <Check size={15} />
-          <span>Data loaded — {uploadResult.routing_rows} routing rows, {uploadResult.bom_rows} BOM rows</span>
-          <button type="button" className="ghostBtn" onClick={() => { setTab("results"); setUploadResult(null); }}>Go to Results →</button>
-          <button type="button" className="ghostBtn" onClick={() => setUploadResult(null)} aria-label="Dismiss">×</button>
-        </div>
-      )}
+            <button 
+              className={`nav-item ${tab === "schema" ? "active" : ""}`} 
+              onClick={() => setTab("schema")} 
+              title={sidebarExpanded ? "" : "Schema Explorer"}
+            >
+              <div className="nav-icon-wrapper">
+                <Shapes size={20} />
+              </div>
+              {sidebarExpanded && <span className="nav-label">Schema Explorer</span>}
+              {!sidebarExpanded && <span className="sidebar-tooltip">Schema Explorer</span>}
+            </button>
 
-      <nav className="tabs">
-        <button className={tab === "dashboard" ? "active" : ""} onClick={() => setTab("dashboard")}><Database size={16} /> Dashboard</button>
-        <button className={tab === "schema" ? "active" : ""} onClick={() => setTab("schema")}><Search size={16} /> Schema</button>
-        <button className={tab === "rules" ? "active" : ""} onClick={() => setTab("rules")}><ListChecks size={16} /> Rules</button>
-        <button className={tab === "create" ? "active" : ""} onClick={() => setTab("create")}><PlusCircle size={16} /> Create Rule</button>
-        <button className={tab === "ask" ? "active" : ""} onClick={() => setTab("ask")}><MessageSquare size={16} /> Ask Anything</button>
-        <button className={tab === "governance" ? "active" : ""} onClick={() => setTab("governance")}><History size={16} /> Governance</button>
-        <button className={tab === "results" ? "active" : ""} onClick={() => setTab("results")}><AlertTriangle size={16} /> Results</button>
-      </nav>
+            <button 
+              className={`nav-item ${tab === "rules" ? "active" : ""}`} 
+              onClick={() => setTab("rules")} 
+              title={sidebarExpanded ? "" : "Rules"}
+            >
+              <div className="nav-icon-wrapper">
+                <Inbox size={20} />
+              </div>
+              {sidebarExpanded && <span className="nav-label">Rules</span>}
+              {!sidebarExpanded && <span className="sidebar-tooltip">Rules</span>}
+            </button>
 
-      <div className={`content ${tab === "ask" ? "contentFill" : ""}`}>
-        {tab === "dashboard" && <Dashboard summary={summary} report={report} rules={rules} governance={governance} />}
-        {tab === "schema" && <SchemaExplorer schema={schema} />}
-        {tab === "rules" && <Rules rules={rules} />}
-        {tab === "create" && <CreateRule onCreated={load} />}
-        {/* AskAnything stays mounted so chat history survives tab switches. Hidden via CSS when inactive. */}
-        <div style={{ display: tab === "ask" ? "contents" : "none" }}><AskAnything /></div>
-        {tab === "governance" && <Governance governance={governance} onChange={load} />}
-        {tab === "results" && <Results issues={issues} />}
+            <button 
+              className={`nav-item ${tab === "create" ? "active" : ""}`} 
+              onClick={() => setTab("create")} 
+              title={sidebarExpanded ? "" : "Create Rule"}
+            >
+              <div className="nav-icon-wrapper">
+                <Plus size={20} />
+              </div>
+              {sidebarExpanded && <span className="nav-label">Create Rule</span>}
+              {!sidebarExpanded && <span className="sidebar-tooltip">Create Rule</span>}
+            </button>
+            
+            <button 
+              className={`nav-item ${tab === "ask" ? "active" : ""}`} 
+              onClick={() => setTab("ask")} 
+              title={sidebarExpanded ? "" : "Ask Anything"}
+            >
+              <div className="nav-icon-wrapper">
+                <MessageSquare size={20} />
+              </div>
+              {sidebarExpanded && <span className="nav-label">Ask Anything</span>}
+              {!sidebarExpanded && <span className="sidebar-tooltip">Ask Anything</span>}
+            </button>
+
+            <button 
+              className={`nav-item ${tab === "governance" ? "active" : ""}`} 
+              onClick={() => setTab("governance")} 
+              title={sidebarExpanded ? "" : "Governance"}
+            >
+              <div className="nav-icon-wrapper">
+                <Code size={20} />
+              </div>
+              {sidebarExpanded && <span className="nav-label">Governance</span>}
+              {!sidebarExpanded && <span className="sidebar-tooltip">Governance</span>}
+            </button>
+            
+            <button 
+              className={`nav-item ${tab === "results" ? "active" : ""}`} 
+              onClick={() => setTab("results")} 
+              title={sidebarExpanded ? "" : "Results"}
+            >
+              <div className="nav-icon-wrapper">
+                <ListChecks size={20} />
+              </div>
+              {sidebarExpanded && <span className="nav-label">Results</span>}
+              {!sidebarExpanded && <span className="sidebar-tooltip">Results</span>}
+            </button>
+          </div>
+        </nav>
+      </aside>
+
+      <div className="main-content-wrapper">
+        <header className="topbar">
+          <div className="topbar-container">
+            <div>
+              <h1>Routing Guard</h1>
+              <p className="topbar-sub">
+                {tab === "dashboard" && "Overview of your validation health"}
+                {tab === "schema" && "Explore SAP table structure and field mappings"}
+                {tab === "rules" && "All built-in and generated validation rules"}
+                {tab === "create" && "Generate a new validation rule from plain English"}
+                {tab === "ask" && "Ask questions about your routing and BOM data"}
+                {tab === "governance" && "Rule history, approval status, and quality warnings"}
+                {tab === "results" && "Issues detected from the latest validation run"}
+              </p>
+            </div>
+            <div className="actions">
+              <label className="iconButton" title="Upload CA03/CS03 Excel">
+                <FileUp size={16} />
+                <input type="file" multiple accept=".xlsx,.xls" onChange={upload} />
+              </label>
+              <button className="iconButton" title="Refresh data" onClick={load}>
+                <RefreshCw size={16} />
+              </button>
+              <div className="actions-divider" />
+              <button className="btn-ghost-sm" onClick={demoReset} disabled={busy} title="Reset all data for demo">
+                <RotateCcw size={15} /> Reset
+              </button>
+              <button className="primary" onClick={runAll} disabled={busy}>
+                <Play size={15} /> {busy ? "Running…" : "Run all"}
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {error && <div className="error">{error}</div>}
+        {uploadResult?.uploading && (
+          <div className="uploadBanner uploadBannerInfo">
+            <RefreshCw size={15} className="spinIcon" />
+            <span>Uploading and loading data… {uploadResult.fileNames}</span>
+          </div>
+        )}
+        {uploadResult?.success && (
+          <div className="uploadBanner uploadBannerSuccess">
+            <Check size={15} />
+            <span>Data loaded — {uploadResult.routing_rows} routing rows, {uploadResult.bom_rows} BOM rows</span>
+            <button type="button" className="ghostBtn" onClick={() => { setTab("results"); setUploadResult(null); }}>Go to Results →</button>
+            <button type="button" className="ghostBtn" onClick={() => setUploadResult(null)} aria-label="Dismiss">×</button>
+          </div>
+        )}
+
+        <div className={`content ${tab === "ask" ? "contentFill" : ""}`}>
+          {tab === "dashboard" && <div className="tab-fade-in"><Dashboard summary={summary} report={report} rules={rules} governance={governance} /></div>}
+          {tab === "schema" && <div className="tab-fade-in"><SchemaExplorer schema={schema} /></div>}
+          {tab === "rules" && <div className="tab-fade-in"><Rules rules={rules} /></div>}
+          {tab === "create" && <div className="tab-fade-in"><CreateRule onCreated={load} /></div>}
+          {/* AskAnything stays mounted so chat history survives tab switches. Hidden via CSS when inactive. */}
+          <div style={{ display: tab === "ask" ? "contents" : "none" }}><div className="tab-fade-in-chat"><AskAnything /></div></div>
+          {tab === "governance" && <div className="tab-fade-in"><Governance governance={governance} onChange={load} /></div>}
+          {tab === "results" && <div className="tab-fade-in"><Results issues={issues} /></div>}
+        </div>
       </div>
-    </main>
+    </div>
   );
 }
 
@@ -387,43 +518,49 @@ function Dashboard({ summary, report, rules, governance }) {
         <Stat label="Critical" value={summary.critical} tone="critical" />
         <Stat label="Warnings" value={summary.warning} tone="warning" />
       </div>
-      <div className="panel">
-        <h2>Last run</h2>
-        <p>{report?.generated_at || "No validation run yet."}</p>
-      </div>
-      <div className="panel">
-        <h2>Latest rule created</h2>
-        <p>{latestRule ? `${latestRule.rule_name} (${latestRule.created_by}, ${latestRule.created_at})` : "No rule history yet."}</p>
-      </div>
-      <div className="panel">
-        <h2>Challenge fit</h2>
-        <div className="impactGrid">
-          <div className="impactItem">
-            <UserCheck size={18} />
-            <div>
-              <strong>Business-owned validations</strong>
-              <span>Plain-English ideas become governed SQL checks without Python or manual IT tickets.</span>
-            </div>
+      <div className="dashboard-layout">
+        <div className="dashboard-sidebar">
+          <div className="panel">
+            <h2>Last run</h2>
+            <p>{report?.generated_at || "No validation run yet."}</p>
           </div>
-          <div className="impactItem">
-            <ShieldCheck size={18} />
-            <div>
-              <strong>Read-only safety</strong>
-              <span>SQLGlot blocks mutation SQL; execution only reports suspected SAP master-data issues.</span>
-            </div>
+          <div className="panel">
+            <h2>Latest rule created</h2>
+            <p>{latestRule ? `${latestRule.rule_name} (${latestRule.created_by}, ${latestRule.created_at})` : "No rule history yet."}</p>
           </div>
-          <div className="impactItem">
-            <Timer size={18} />
-            <div>
-              <strong>Recurring reliability</strong>
-              <span>Scheduled-run simulation shows how routine validations can run every Monday morning.</span>
-            </div>
-          </div>
-          <div className="impactItem">
-            <History size={18} />
-            <div>
-              <strong>Traceable governance</strong>
-              <span>Every rule keeps source fields, confidence, risk, run history, and business action.</span>
+        </div>
+        <div className="dashboard-main">
+          <div className="panel" style={{ height: "100%" }}>
+            <h2>Challenge fit</h2>
+            <div className="impactGrid">
+              <div className="impactItem">
+                <UserCheck size={18} />
+                <div>
+                  <strong>Business-owned validations</strong>
+                  <span>Plain-English ideas become governed SQL checks without Python or manual IT tickets.</span>
+                </div>
+              </div>
+              <div className="impactItem">
+                <ShieldCheck size={18} />
+                <div>
+                  <strong>Read-only safety</strong>
+                  <span>SQLGlot blocks mutation SQL; execution only reports suspected SAP master-data issues.</span>
+                </div>
+              </div>
+              <div className="impactItem">
+                <Timer size={18} />
+                <div>
+                  <strong>Recurring reliability</strong>
+                  <span>Scheduled-run simulation shows how routine validations can run every Monday morning.</span>
+                </div>
+              </div>
+              <div className="impactItem">
+                <History size={18} />
+                <div>
+                  <strong>Traceable governance</strong>
+                  <span>Every rule keeps source fields, confidence, risk, run history, and business action.</span>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -440,6 +577,7 @@ function CreateRule({ onCreated }) {
   const [approving, setApproving] = useState(false);
   const [localError, setLocalError] = useState("");
   const [approveMsg, setApproveMsg] = useState("");
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   const createRule = async () => {
     setBusy(true);
@@ -489,127 +627,158 @@ function CreateRule({ onCreated }) {
   const previewColumns = previewRows.length ? Object.keys(previewRows[0]) : [];
 
   return (
-    <section className="createGrid">
-      <div className="panel">
-        <h2>Create validation rule</h2>
-        <p className="fieldLabel" style={{ marginTop: 8, marginBottom: 6 }}>Quick starts — click to pre-fill</p>
-        <div className="suggestScroll">
-          {SUGGESTED_RULES.map((rule) => (
-            <button
-              key={rule.id}
-              type="button"
-              className="suggestCard"
-              onClick={() => setRuleText(rule.rule_text)}
-            >
-              <span className="suggestBadge" style={{ background: rule.categoryColor }}>{rule.category}</span>
-              <strong className="suggestName">{rule.name}</strong>
-              <span className="suggestDesc">{rule.description}</span>
-              <span className="suggestCta">Use this →</span>
-            </button>
-          ))}
+    <section className={`createGrid ${result ? "has-result" : "no-result"}`}>
+      <div className="panel createPanel">
+
+        <div className="createPanelHeader">
+          <h2>Create validation rule</h2>
+          <p className="createPanelSub">Describe a data quality check in plain English — the AI writes and saves the SQL.</p>
         </div>
-        <label className="fieldLabel" htmlFor="sampleDropdown" style={{ marginTop: 14, marginBottom: 4 }}>Or pick from 25 sample test cases</label>
-        <select
-          id="sampleDropdown"
-          defaultValue=""
-          onChange={(e) => { if (e.target.value) setRuleText(e.target.value); e.target.value = ""; }}
-        >
-          <option value="" disabled>— select a sample rule to pre-fill —</option>
-          {SAMPLE_RULES_DROPDOWN.map((s, i) => (
-            <option key={i} value={s.text}>{s.label}</option>
-          ))}
-        </select>
-        <label className="fieldLabel" htmlFor="ruleText" style={{ marginTop: 12 }}>Plain-English validation idea</label>
-        <textarea
-          id="ruleText"
-          value={ruleText}
-          onChange={(event) => setRuleText(event.target.value)}
-          rows={7}
-        />
-        <label className="fieldLabel" htmlFor="ruleAuthor">Author</label>
-        <input
-          id="ruleAuthor"
-          type="text"
-          value={author}
-          onChange={(event) => setAuthor(event.target.value)}
-          placeholder="your name / team"
-        />
+
+        {/* Section 1: Template and examples helper */}
+        <div className="createFormSection">
+          <h3 className="formSectionTitle">Start with a template or example</h3>
+          
+          <div className="suggestScroll">
+            {SUGGESTED_RULES.map((rule) => (
+              <button key={rule.id} type="button" className="suggestCard" onClick={() => setRuleText(rule.rule_text)}>
+                <span className="suggestBadge" style={{ background: rule.categoryColor }}>{rule.category}</span>
+                <strong className="suggestName">{rule.name}</strong>
+                <span className="suggestDesc">{rule.description}</span>
+              </button>
+            ))}
+          </div>
+
+          <label className="fieldLabel" htmlFor="sampleDropdown" style={{ marginTop: 14 }}>Or select from 25 common checks</label>
+          <select id="sampleDropdown" defaultValue=""
+            onChange={(e) => { if (e.target.value) setRuleText(e.target.value); e.target.value = ""; }}>
+            <option value="" disabled>— select to pre-fill —</option>
+            {SAMPLE_RULES_DROPDOWN.map((s, i) => <option key={i} value={s.text}>{s.label}</option>)}
+          </select>
+        </div>
+
+        {/* Section 2: Main custom validation input */}
+        <div className="createFormSection promptFormSection">
+          <div className="fieldHeaderRow">
+            <label className="fieldLabel" htmlFor="ruleText">Your validation check</label>
+            {ruleText.trim() && (
+              <button type="button" className="clearPromptBtn" onClick={() => setRuleText("")} title="Clear prompt text">
+                Clear text
+              </button>
+            )}
+          </div>
+          <textarea id="ruleText" value={ruleText} rows={5}
+            placeholder="e.g. Flag routing operations where all standard times are zero and it is not a final inspection"
+            onChange={(e) => setRuleText(e.target.value)} />
+        </div>
+
+        <button type="button" className="createAdvancedBtn" onClick={() => setShowAdvanced(v => !v)}>
+          <span className="advancedIcon">{showAdvanced ? "▾" : "▸"}</span> Advanced settings
+        </button>
+        {showAdvanced && (
+          <div className="advancedFields">
+            <label className="fieldLabel" htmlFor="ruleAuthor">Author / team</label>
+            <input id="ruleAuthor" type="text" value={author} placeholder="your name or team"
+              onChange={(e) => setAuthor(e.target.value)} />
+          </div>
+        )}
+
         <div className="formActions">
           <button className="primary" onClick={createRule} disabled={busy || !ruleText.trim()}>
-            <PlusCircle size={18} /> {busy ? "Generating" : "Generate Rule"}
+            <Sparkles size={14} /> {busy ? "Generating…" : "Generate Rule"}
           </button>
-          {result?.saved && (
-            <span className="saveStatus">
-              Saved as {result.status === "active" ? "active" : "draft"} rule (v{result.version})
-            </span>
-          )}
           {result?.status === "draft" && (
-            <button onClick={approveRule} disabled={approving}>
-              <ShieldCheck size={16} /> {approving ? "Approving…" : "Approve & activate"}
+            <button className="btn-approve" onClick={approveRule} disabled={approving}>
+              <ShieldCheck size={14} /> {approving ? "Activating…" : "Approve & activate"}
             </button>
           )}
+          {result?.status === "active" && (
+            <span className="createStatusOk"><Check size={13} /> Active — running</span>
+          )}
         </div>
-        <p className="fieldHint">New rules are saved as <strong>drafts</strong> and only run after you approve them. Approving auto-runs all validations.</p>
-        {approveMsg && <div className="uploadBanner uploadBannerSuccess" style={{ marginTop: 8 }}><Check size={14} /><span>{approveMsg}</span></div>}
-        {localError && <div className="error">{localError}</div>}
+
+        <p className="fieldHint">Rules save as <strong>drafts</strong> first. Approving activates the rule and immediately re-runs all validations.</p>
+
+        {approveMsg && (
+          <div className="createSuccessBanner">
+            <Check size={13} /><span>{approveMsg}</span>
+          </div>
+        )}
+        {localError && <div className="error" style={{ marginTop: 12, width: "100%" }}>{localError}</div>}
       </div>
 
       {result && (
         <>
           <div className="panel">
-            <div className="ruleHeader">
-              <h2>{result.name}</h2>
-              <span className={`badge ${result.severity}`}>{result.severity}</span>
-              <span className="badge">auto-saved</span>
-              <button
-                type="button"
-                className="ghostBtn"
-                onClick={() => downloadFile(`${result.rule_id || "rule"}.json`, JSON.stringify(result, null, 2), "application/json")}
-              >
-                <Download size={14} /> Download rule
+            <div className="createResultTop">
+              <div>
+                <div className="createResultMeta">
+                  <span className={`badge ${result.severity}`}>{result.severity}</span>
+                  <span className="badge draft">{result.status}</span>
+                </div>
+                <h2 className="createResultName">{result.name}</h2>
+              </div>
+              <button type="button" className="ghostBtn"
+                onClick={() => downloadFile(`${result.rule_id || "rule"}.json`, JSON.stringify(result, null, 2), "application/json")}>
+                <Download size={13} /> Export
               </button>
             </div>
-            <p>{result.description}</p>
-            <p>{result.business_impact}</p>
-            <div className="sourcePills">
-              {result.source_fields.map((field) => <span className="badge" key={field}>{field}</span>)}
-            </div>
+            {result.description && <p className="createResultDesc">{result.description}</p>}
+            
+            {result.business_impact && (
+              <div className="businessImpactBox">
+                <span className="impactBadgeLabel">Business Impact</span>
+                <p className="createResultDesc">{result.business_impact}</p>
+              </div>
+            )}
+            
+            {result.source_fields?.length > 0 && (
+              <div className="sourcePills">
+                {result.source_fields.map(f => <span className="techTag" key={f}>{f}</span>)}
+              </div>
+            )}
           </div>
+
           <div className="panel">
             <div className="sectionHeader">
-              <h2>SQL</h2>
-              <CopyButton text={result.sql.trim()} label="Copy SQL" />
+              <h2>Generated SQL</h2>
+              <CopyButton text={result.sql.trim()} label="Copy" />
             </div>
             <pre>{result.sql.trim()}</pre>
           </div>
+
           <div className="panel">
-            <h2>Quality warnings</h2>
-            <div className="warningList">
-              {result.quality_warnings.map((warning, index) => (
-                <div className="warningRow" key={`${warning.type}-${index}`}>
-                  <span className="badge warning">{warning.type}</span>
-                  <strong>{(warning.rule_ids || []).join(" / ")}</strong>
-                  <span>{warning.message}</span>
-                </div>
-              ))}
-              {!result.quality_warnings.length && <p>No quality warnings.</p>}
-            </div>
+            <h2>Quality check</h2>
+            {result.quality_warnings.length === 0 ? (
+              <div className="createQualityClean"><Check size={14} /> No warnings — rule looks clean.</div>
+            ) : (
+              <div className="warningList">
+                {result.quality_warnings.map((w, i) => (
+                  <div className="warningRow" key={`${w.type}-${i}`}>
+                    <span className="badge warning">{formatWarningType(w.type)}</span>
+                    <div className="warning-rules">
+                      {(w.rule_ids || []).map(id => <code className="warning-rule-chip" key={id}>{id}</code>)}
+                    </div>
+                    <span>{w.message}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-          <div className="panel">
-            <h2>Preview rows</h2>
+
+          <div className="panel preview-panel">
+            <div className="sectionHeader">
+              <h2>Preview <span className="createPreviewCount">{previewRows.length} row{previewRows.length !== 1 ? "s" : ""}</span></h2>
+            </div>
             <div className="tableWrap">
               <table>
-                <thead>
-                  <tr>{previewColumns.map((column) => <th key={column}>{column}</th>)}</tr>
-                </thead>
+                <thead><tr>{previewColumns.map(c => <th key={c}>{c}</th>)}</tr></thead>
                 <tbody>
-                  {previewRows.map((row, index) => (
-                    <tr key={index}>
-                      {previewColumns.map((column) => <td key={column}>{String(row[column] ?? "")}</td>)}
-                    </tr>
+                  {previewRows.map((row, i) => (
+                    <tr key={i}>{previewColumns.map(c => <td key={c}>{String(row[c] ?? "")}</td>)}</tr>
                   ))}
                   {!previewRows.length && (
-                    <tr><td className="empty" colSpan={Math.max(previewColumns.length, 1)}>No preview rows returned.</td></tr>
+                    <tr><td className="empty" colSpan={Math.max(previewColumns.length, 1)}>No matching rows in the uploaded data.</td></tr>
                   )}
                 </tbody>
               </table>
@@ -666,10 +835,12 @@ function ChatMessage({ message }) {
   const hasData = !isUser && !message.error && message.sql;
   const streaming = !!message.streaming;
   const showThinking = streaming && !message.text;
+  const [showDetail, setShowDetail] = React.useState(false);
+  const rowCount = message.rowCount ?? rows.length;
   return (
     <div className={`msg ${isUser ? "user" : "bot"}`}>
       <div className={`avatar ${isUser ? "user" : "bot"}`}>
-        {isUser ? <User size={17} /> : <Bot size={17} />}
+        {isUser ? <User size={16} /> : <Bot size={16} />}
       </div>
       <div className="msgBody">
         {!isUser && streaming && message.stage && (
@@ -687,21 +858,23 @@ function ChatMessage({ message }) {
             </div>
           )}
         </div>
-        {hasData && (
-          <div className="msgActions">
-            <CopyButton text={message.text} label="Copy answer" />
+
+        {/* Single always-visible footer strip for all post-answer actions */}
+        {hasData && !streaming && (
+          <div className="msgFooter">
+            <CopyButton text={message.text} label="Copy" />
             {columns.length > 0 && (
               <>
                 <button
                   type="button"
-                  className="ghostBtn"
+                  className="msgAction"
                   onClick={() => downloadFile(`ask-result-${stamp}.csv`, toCsv(columns, rows), "text/csv")}
                 >
-                  <Download size={14} /> CSV
+                  <Download size={13} /> CSV
                 </button>
                 <button
                   type="button"
-                  className="ghostBtn"
+                  className="msgAction"
                   onClick={() =>
                     downloadFile(
                       `ask-result-${stamp}.json`,
@@ -710,21 +883,42 @@ function ChatMessage({ message }) {
                     )
                   }
                 >
-                  <FileJson size={14} /> JSON
+                  <FileJson size={13} /> JSON
+                </button>
+                <span className="msgFooter-sep" />
+                <button
+                  type="button"
+                  className={`msgAction${showDetail ? " msgAction--active" : ""}`}
+                  onClick={() => setShowDetail((v) => !v)}
+                >
+                  <Database size={13} /> {rowCount} row{rowCount !== 1 ? "s" : ""} {showDetail ? "▾" : "▸"}
+                </button>
+              </>
+            )}
+            {!columns.length && (
+              <>
+                <span className="msgFooter-sep" />
+                <button
+                  type="button"
+                  className={`msgAction${showDetail ? " msgAction--active" : ""}`}
+                  onClick={() => setShowDetail((v) => !v)}
+                >
+                  <Database size={13} /> SQL {showDetail ? "▾" : "▸"}
                 </button>
               </>
             )}
           </div>
         )}
-        {hasData && (
-          <details className="msgDetails">
-            <summary>Show SQL &amp; data ({message.rowCount ?? rows.length} rows)</summary>
+
+        {/* Expandable SQL + data table, toggled by the footer button */}
+        {hasData && showDetail && (
+          <div className="msgDetail">
             <div className="sqlBlock">
               <pre>{message.sql}</pre>
               <div className="sqlBlockActions"><CopyButton text={message.sql} label="Copy SQL" /></div>
             </div>
-            <ResultTable columns={columns} rows={rows} />
-          </details>
+            {columns.length > 0 && <ResultTable columns={columns} rows={rows} />}
+          </div>
         )}
       </div>
     </div>
@@ -953,8 +1147,8 @@ function AskAnything() {
             </span>
           )}
         </div>
-        <button type="button" onClick={newChat} disabled={busy || empty}>
-          <Sparkles size={16} /> New chat
+        <button type="button" className="btn-ghost-sm" onClick={newChat} disabled={busy || empty}>
+          <Plus size={14} /> New chat
         </button>
       </div>
 
@@ -995,7 +1189,7 @@ function AskAnything() {
             )}
             <div className="exampleChips">
               {ASK_EXAMPLES.map((text) => (
-                <button key={text} type="button" onClick={() => send(text)} disabled={busy || !llm?.available}>{text}</button>
+                <button key={text} type="button" className="exampleChip" onClick={() => send(text)} disabled={busy || !llm?.available}>{text}</button>
               ))}
             </div>
           </div>
@@ -1019,14 +1213,23 @@ function AskAnything() {
             type="button"
             className={`micBtn${listening ? " micBtn--on" : ""}`}
             onClick={toggleVoice}
-            title={listening ? "Stop recording" : "Speak your question"}
+            title={listening ? "Stop recording" : "Voice input"}
+            aria-label={listening ? "Stop recording" : "Voice input"}
             disabled={!llm?.available}
           >
-            {listening ? <MicOff size={18} /> : <Mic size={18} />}
+            {/* Show Mic always — red pulsing color signals active recording.
+                MicOff as an icon is confusing: it looks like mic is disabled, not that clicking stops it. */}
+            {listening ? <Mic size={16} /> : <Mic size={16} />}
           </button>
         )}
-        <button className="primary" onClick={() => send()} disabled={busy || !question.trim() || !llm?.available}>
-          <Send size={18} /> {busy ? "Thinking" : "Send"}
+        <button
+          className="primary send-btn"
+          onClick={() => send()}
+          disabled={busy || !question.trim() || !llm?.available}
+          aria-label={busy ? "Thinking…" : "Send"}
+          title={busy ? "Thinking…" : "Send"}
+        >
+          <Send size={16} />
         </button>
       </div>
     </section>
@@ -1055,25 +1258,31 @@ function Governance({ governance, onChange }) {
   const isEditable = (rule) => rule.created_by === "nl_rule_agent";
 
   return (
-    <section>
+    <section className="governanceGrid">
       <div className="panel">
         <h2>Quality warnings</h2>
         <div className="warningList">
           {warnings.map((warning, index) => (
             <div className="warningRow" key={`${warning.type}-${index}`}>
-              <span className="badge warning">{warning.type}</span>
-              <strong>{(warning.rule_ids || []).join(" / ")}</strong>
+              <span className="badge warning" title={formatWarningType(warning.type)}>{formatWarningType(warning.type)}</span>
+              <div className="warning-rules">
+                {(warning.rule_ids || []).map((id) => (
+                  <code className="warning-rule-chip" key={id}>{id}</code>
+                ))}
+              </div>
               <span>{warning.message}</span>
             </div>
           ))}
-          {!warnings.length && <p>No duplicate, overlap, or contradiction warnings.</p>}
+          {!warnings.length && (
+            <div className="createQualityClean"><Check size={14} /> No duplicate, overlap, or contradiction warnings.</div>
+          )}
         </div>
       </div>
       <div className="panel">
         <h2>Rule history</h2>
         {actionError && <div className="error">{actionError}</div>}
         <div className="tableWrap">
-          <table>
+          <table className="table-governance">
             <thead>
               <tr>
                 <th>Rule</th>
@@ -1100,8 +1309,22 @@ function Governance({ governance, onChange }) {
                   <td>{rule.created_at}</td>
                   <td>{rule.last_run_at || "-"}</td>
                   <td>{rule.last_issue_count}</td>
-                  <td>{(rule.source_fields || []).join(", ")}</td>
-                  <td>{(rule.quality_warnings || []).map((w) => w.type).join(", ")}</td>
+                  <td>
+                    <div className="tag-container">
+                      {(rule.source_fields || []).map((field) => (
+                        <span className="table-tag field-tag" key={field}>{field}</span>
+                      ))}
+                      {!(rule.source_fields || []).length && <span className="muted">—</span>}
+                    </div>
+                  </td>
+                  <td>
+                    <div className="tag-container">
+                      {(rule.quality_warnings || []).map((w, idx) => (
+                        <span className={`table-tag warning-tag ${w.type}`} key={idx}>{w.type}</span>
+                      ))}
+                      {!(rule.quality_warnings || []).length && <span className="muted">—</span>}
+                    </div>
+                  </td>
                   <td>
                     {isEditable(rule) ? (
                       <div className="rowActions">
@@ -1229,7 +1452,7 @@ function Results({ issues }) {
         </div>
       </div>
       <div className="tableWrap">
-        <table>
+        <table className="table-results">
           <thead>
             <tr>
               <th>Rule</th>
