@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { AlertTriangle, Bot, Check, Copy, Database, Download, FileJson, FileUp, History, ListChecks, MessageSquare, Mic, MicOff, Play, Power, PlusCircle, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Timer, Trash2, User, UserCheck, Sidebar, Plus, Inbox, Shapes, Briefcase, Code, Palette } from "lucide-react";
+import { AlertTriangle, Bot, Check, Copy, Database, Download, FileJson, FileUp, History, ListChecks, Menu, MessageSquare, Mic, MicOff, Play, Power, PlusCircle, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Timer, Trash2, User, UserCheck, Sidebar, Plus, Inbox, Shapes, Briefcase, Code, Palette, ChevronLeft, ChevronRight } from "lucide-react";
 import "./styles.css";
 
 const API = "http://127.0.0.1:8000";
@@ -93,13 +93,14 @@ function authHeaders() {
 
 function formatWarningType(type) {
   if (!type) return "";
+  const normalized = type.toUpperCase().replace(/\s+/g, "_");
   const map = {
     DUPLICATE_OR_OVERLAP_RESULT_SHAPE: "Duplicate Shape",
     OVERLAP_SOURCE_FIELDS: "Shared Fields",
     REDUNDANT_RULE: "Redundant Rule",
     CONTRADICTION: "Contradiction",
   };
-  if (map[type]) return map[type];
+  if (map[normalized]) return map[normalized];
   return type.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
@@ -235,7 +236,30 @@ function App() {
   const [rules, setRules] = useState([]);
   const [governance, setGovernance] = useState({ rules: [], quality: { warnings: [] } });
   const [report, setReport] = useState(null);
-  const [error, setError] = useState("");
+  const [toasts, setToasts] = useState([]);
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem("appTheme") || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    } catch {
+      return 'light';
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      localStorage.setItem('appTheme', theme);
+    } catch {}
+  }, [theme]);
+
+  const addToast = (msg, type = "info") => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev, { id, msg, type }]);
+    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 5000);
+  };
+  const setError = (msg) => {
+    if (msg) addToast(msg, "error");
+  };
   const [busy, setBusy] = useState(false);
   const [uploadResult, setUploadResult] = useState(null);
 
@@ -265,12 +289,31 @@ function App() {
     setBusy(true);
     setError("");
     try {
-      setReport(await api("/run-all", { method: "POST" }));
-      await load();
-      setTab("results");
+      const res = await api("/run-all", { method: "POST" });
+      const jobId = res.job_id;
+      
+      const poll = async () => {
+        try {
+          const statusRes = await api(`/status/${jobId}`);
+          if (statusRes.status === "completed") {
+            setReport(statusRes.report);
+            await load();
+            setTab("results");
+            setBusy(false);
+          } else if (statusRes.status === "failed") {
+            setError(statusRes.error || "Job failed");
+            setBusy(false);
+          } else {
+            setTimeout(poll, 1000);
+          }
+        } catch (pollErr) {
+          setError(pollErr.message);
+          setBusy(false);
+        }
+      };
+      setTimeout(poll, 1000);
     } catch (e) {
       setError(e.message);
-    } finally {
       setBusy(false);
     }
   };
@@ -304,8 +347,7 @@ function App() {
     }
   };
 
-  const upload = async (event) => {
-    const files = Array.from(event.target.files || []);
+  const uploadFiles = async (files) => {
     if (!files.length) return;
     const fileNames = files.map((f) => `${f.name} (${(f.size / 1024).toFixed(0)} KB)`).join(", ");
     const form = new FormData();
@@ -317,14 +359,37 @@ function App() {
     setError("");
     setUploadResult({ uploading: true, fileNames });
     try {
-      const result = await api("/upload", { method: "POST", body: form });
-      setUploadResult({ success: true, fileNames, routing_rows: result?.routing_rows ?? 0, bom_rows: result?.bom_rows ?? 0 });
+      const result = await api("/upload", { method: "POST", body: form, raw: true });
+      setUploadResult({ success: true, ...result });
       await load();
+      setTab("dashboard");
     } catch (e) {
-      setError(e.message);
-      setUploadResult({ error: e.message });
+      setError("Upload failed: " + e.message);
+      setUploadResult(null);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const upload = (event) => uploadFiles(Array.from(event.target.files || []));
+
+  const [dragActive, setDragActive] = useState(false);
+  const handleDrag = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === "dragenter" || e.type === "dragover") setDragActive(true);
+  };
+  const handleDragLeave = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+  };
+  const handleDrop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      uploadFiles(Array.from(e.dataTransfer.files));
     }
   };
 
@@ -332,7 +397,13 @@ function App() {
   const issues = report?.issues || [];
 
   return (
-    <div className={`app-container ${sidebarExpanded ? "sidebar-expanded" : ""}`}>
+    <div className="app-container" onDragEnter={handleDrag} onDragOver={handleDrag}>
+      {dragActive && (
+        <div className="drag-overlay" onDragLeave={handleDragLeave} onDrop={handleDrop}>
+          <FileUp size={48} />
+          <h2>Drop SAP Excel files here</h2>
+        </div>
+      )}
       <aside className={`sidebar ${sidebarExpanded ? "expanded" : ""}`}>
         <div className="sidebar-top">
           <button 
@@ -438,7 +509,12 @@ function App() {
         <header className="topbar">
           <div className="topbar-container">
             <div>
-              <h1>Routing Guard</h1>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                <button className="hamburger-btn" onClick={toggleSidebar}>
+                  <Menu size={20} />
+                </button>
+                <h1>Routing Guard</h1>
+              </div>
               <p className="topbar-sub">
                 {tab === "dashboard" && "Overview of your validation health"}
                 {tab === "schema" && "Explore SAP table structure and field mappings"}
@@ -447,6 +523,7 @@ function App() {
                 {tab === "ask" && "Ask questions about your routing and BOM data"}
                 {tab === "governance" && "Rule history, approval status, and quality warnings"}
                 {tab === "results" && "Issues detected from the latest validation run"}
+                {tab === "settings" && "Configure application authentication and credentials"}
               </p>
             </div>
             <div className="actions">
@@ -468,7 +545,15 @@ function App() {
           </div>
         </header>
 
-        {error && <div className="error">{error}</div>}
+        <div className="toast-container">
+          {toasts.map(t => (
+            <div key={t.id} className={`toast toast-${t.type}`}>
+              {t.type === "error" ? <AlertTriangle size={16} /> : <Check size={16} />}
+              <span>{t.msg}</span>
+              <button type="button" className="toast-close" onClick={() => setToasts(prev => prev.filter(x => x.id !== t.id))}>×</button>
+            </div>
+          ))}
+        </div>
         {uploadResult?.uploading && (
           <div className="uploadBanner uploadBannerInfo">
             <RefreshCw size={15} className="spinIcon" />
@@ -492,7 +577,7 @@ function App() {
           {/* AskAnything stays mounted so chat history survives tab switches. Hidden via CSS when inactive. */}
           <div style={{ display: tab === "ask" ? "contents" : "none" }}><div className="tab-fade-in-chat"><AskAnything /></div></div>
           {tab === "governance" && <div className="tab-fade-in"><Governance governance={governance} onChange={load} /></div>}
-          {tab === "results" && <div className="tab-fade-in"><Results issues={issues} /></div>}
+          {tab === "results" && <div className="tab-fade-in"><Results issues={issues} runAll={runAll} busy={busy} /></div>}
         </div>
       </div>
     </div>
@@ -578,6 +663,16 @@ function CreateRule({ onCreated }) {
   const [localError, setLocalError] = useState("");
   const [approveMsg, setApproveMsg] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const scrollRef = useRef(null);
+
+  const scroll = (direction) => {
+    if (scrollRef.current) {
+      const offset = direction === "left" ? -240 : 240;
+      scrollRef.current.scrollBy({ left: offset, behavior: "smooth" });
+    }
+  };
 
   const createRule = async () => {
     setBusy(true);
@@ -591,6 +686,7 @@ function CreateRule({ onCreated }) {
         body: JSON.stringify({ rule_text: ruleText, author: author.trim() || "business_user" }),
       });
       setResult(payload);
+      setSidebarOpen(true);
       await onCreated();
     } catch (e) {
       setLocalError(e.message);
@@ -627,8 +723,9 @@ function CreateRule({ onCreated }) {
   const previewColumns = previewRows.length ? Object.keys(previewRows[0]) : [];
 
   return (
-    <section className={`createGrid ${result ? "has-result" : "no-result"}`}>
-      <div className="panel createPanel">
+    <section className={`createRuleContainer ${sidebarOpen ? "sidebar-open" : ""}`}>
+      <div className={`createRuleMain ${sidebarOpen ? "shrunk" : ""}`}>
+        <div className="panel createPanel">
 
         <div className="createPanelHeader">
           <h2>Create validation rule</h2>
@@ -637,9 +734,19 @@ function CreateRule({ onCreated }) {
 
         {/* Section 1: Template and examples helper */}
         <div className="createFormSection">
-          <h3 className="formSectionTitle">Start with a template or example</h3>
+          <div className="suggestHeaderRow">
+            <h3 className="formSectionTitle">Start with a template or example</h3>
+            <div className="sliderControls">
+              <button type="button" className="sliderArrowBtn" onClick={() => scroll("left")} aria-label="Scroll templates left">
+                <ChevronLeft size={16} />
+              </button>
+              <button type="button" className="sliderArrowBtn" onClick={() => scroll("right")} aria-label="Scroll templates right">
+                <ChevronRight size={16} />
+              </button>
+            </div>
+          </div>
           
-          <div className="suggestScroll">
+          <div className="suggestScroll" ref={scrollRef}>
             {SUGGESTED_RULES.map((rule) => (
               <button key={rule.id} type="button" className="suggestCard" onClick={() => setRuleText(rule.rule_text)}>
                 <span className="suggestBadge" style={{ background: rule.categoryColor }}>{rule.category}</span>
@@ -695,6 +802,11 @@ function CreateRule({ onCreated }) {
           {result?.status === "active" && (
             <span className="createStatusOk"><Check size={13} /> Active — running</span>
           )}
+          {result && !sidebarOpen && (
+            <button type="button" className="ghostBtn" onClick={() => setSidebarOpen(true)}>
+              View Output →
+            </button>
+          )}
         </div>
 
         <p className="fieldHint">Rules save as <strong>drafts</strong> first. Approving activates the rule and immediately re-runs all validations.</p>
@@ -706,11 +818,29 @@ function CreateRule({ onCreated }) {
         )}
         {localError && <div className="error" style={{ marginTop: 12, width: "100%" }}>{localError}</div>}
       </div>
+      </div>
+
+      {result && !sidebarOpen && (
+        <button
+          type="button"
+          className="sidebarOpenToggle"
+          onClick={() => setSidebarOpen(true)}
+          title="Open Output Sidebar"
+        >
+          <Sparkles size={14} />
+          <span>View Output ➔</span>
+        </button>
+      )}
 
       {result && (
-        <>
-          <div className="panel">
-            <div className="createResultTop">
+        <aside className={`createRuleSidebar ${sidebarOpen ? "open" : ""}`}>
+          <div className="sidebarHeader">
+            <h3><Sparkles size={16} color="var(--color-flame)" /> Output</h3>
+            <button type="button" className="closeBtn" onClick={() => setSidebarOpen(false)} aria-label="Close output sidebar">×</button>
+          </div>
+          <div className="sidebarContentScroll">
+            <div className="panel">
+              <div className="createResultTop">
               <div>
                 <div className="createResultMeta">
                   <span className={`badge ${result.severity}`}>{result.severity}</span>
@@ -744,7 +874,7 @@ function CreateRule({ onCreated }) {
               <h2>Generated SQL</h2>
               <CopyButton text={result.sql.trim()} label="Copy" />
             </div>
-            <pre>{result.sql.trim()}</pre>
+            <HighlightedSql sql={result.sql.trim()} />
           </div>
 
           <div className="panel">
@@ -784,7 +914,8 @@ function CreateRule({ onCreated }) {
               </table>
             </div>
           </div>
-        </>
+          </div>
+        </aside>
       )}
     </section>
   );
@@ -827,6 +958,52 @@ function CopyButton({ text, label = "Copy" }) {
   );
 }
 
+function HighlightedSql({ sql }) {
+  if (!sql) return null;
+  
+  const keywords = [
+    "SELECT", "FROM", "WHERE", "JOIN", "LEFT", "RIGHT", "INNER", "OUTER", "ON",
+    "AND", "OR", "AS", "GROUP BY", "ORDER BY", "HAVING", "LIMIT", "INSERT", 
+    "UPDATE", "DELETE", "CREATE", "TABLE", "DROP", "ALTER", "WITH", "UNION",
+    "ALL", "CASE", "WHEN", "THEN", "ELSE", "END", "IN", "IS NULL", "IS NOT NULL",
+    "NOT", "LIKE", "EXISTS", "FLAG", "FIND"
+  ];
+  
+  const functions = [
+    "COUNT", "SUM", "AVG", "MIN", "MAX", "COALESCE", "IFNULL", "CONCAT", 
+    "SUBSTR", "TRIM", "LOWER", "UPPER", "CAST", "ROUND", "DATE", "NOW"
+  ];
+
+  const regex = /(--.*|\/\*[\s\S]*?\*\/|'[^']*'|"[^"]*"|\b\d+\b|[a-zA-Z_][a-zA-Z0-9_]*|[^\s\w]+|\s+)/g;
+  const tokens = sql.match(regex) || [sql];
+
+  return (
+    <pre className="sql-editor-view">
+      <code>
+        {tokens.map((token, i) => {
+          const upper = token.toUpperCase();
+          if (token.startsWith('--') || token.startsWith('/*')) {
+            return <span key={i} className="sql-comment">{token}</span>;
+          }
+          if ((token.startsWith("'") && token.endsWith("'")) || (token.startsWith('"') && token.endsWith('"'))) {
+            return <span key={i} className="sql-string">{token}</span>;
+          }
+          if (/^\d+$/.test(token)) {
+            return <span key={i} className="sql-number">{token}</span>;
+          }
+          if (keywords.includes(upper)) {
+            return <span key={i} className="sql-keyword">{token}</span>;
+          }
+          if (functions.includes(upper)) {
+            return <span key={i} className="sql-function">{token}</span>;
+          }
+          return token;
+        })}
+      </code>
+    </pre>
+  );
+}
+
 function ChatMessage({ message }) {
   const isUser = message.role === "user";
   const columns = message.columns || [];
@@ -835,7 +1012,7 @@ function ChatMessage({ message }) {
   const hasData = !isUser && !message.error && message.sql;
   const streaming = !!message.streaming;
   const showThinking = streaming && !message.text;
-  const [showDetail, setShowDetail] = React.useState(false);
+  const [showDetail, setShowDetail] = React.useState(true);
   const rowCount = message.rowCount ?? rows.length;
   return (
     <div className={`msg ${isUser ? "user" : "bot"}`}>
@@ -914,7 +1091,7 @@ function ChatMessage({ message }) {
         {hasData && showDetail && (
           <div className="msgDetail">
             <div className="sqlBlock">
-              <pre>{message.sql}</pre>
+              <HighlightedSql sql={message.sql} />
               <div className="sqlBlockActions"><CopyButton text={message.sql} label="Copy SQL" /></div>
             </div>
             {columns.length > 0 && <ResultTable columns={columns} rows={rows} />}
@@ -1197,8 +1374,13 @@ function AskAnything() {
           messages.map((message) => <ChatMessage key={message.id} message={message} />)
         )}
       </div>
-
       <div className="askComposer">
+        {listening && (
+          <div className="listeningOverlay">
+            <span className="pulseCircle"></span>
+            Listening... speak now
+          </div>
+        )}
         <textarea
           ref={inputRef}
           value={question}
@@ -1417,14 +1599,14 @@ function Rules({ rules }) {
               <p>{rule.recommended_action || "Review source SAP data through governed maintenance."}</p>
             </div>
           </div>
-          <pre>{rule.sql.trim()}</pre>
+          <HighlightedSql sql={rule.sql.trim()} />
         </div>
       ))}
     </section>
   );
 }
 
-function Results({ issues }) {
+function Results({ issues, runAll, busy }) {
   const exportCsv = async () => {
     try {
       const res = await fetch(`${API}/report/export`, { headers: authHeaders() });
@@ -1439,66 +1621,87 @@ function Results({ issues }) {
   };
 
   return (
-    <section className="panel">
+    <section className="results-section">
       <div className="sectionHeader">
         <h2>Validation issues <span className="countPill">{issues.length}</span></h2>
-        <div className="ruleHeader">
-          <button onClick={exportCsv} disabled={!issues.length}>
-            <Download size={18} /> Export CSV
-          </button>
-          <button onClick={exportJson} disabled={!issues.length}>
-            <FileJson size={18} /> Export JSON
-          </button>
-        </div>
+        {issues.length > 0 && (
+          <div className="ruleHeader">
+            <button onClick={exportCsv}>
+              <Download size={16} /> Export CSV
+            </button>
+            <button onClick={exportJson}>
+              <FileJson size={16} /> Export JSON
+            </button>
+          </div>
+        )}
       </div>
-      <div className="tableWrap">
-        <table className="table-results">
-          <thead>
-            <tr>
-              <th>Rule</th>
-              <th>Material</th>
-              <th>Routing group</th>
-              <th>Operation</th>
-              <th>BOM/component</th>
-              <th>Wrong value</th>
-              <th>Expected logic</th>
-              <th>SAP source</th>
-              <th>Severity</th>
-              <th>Confidence</th>
-              <th>Risk</th>
-              <th>Explanation</th>
-              <th>Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            {issues.map((issue, index) => (
-              <tr key={`${issue.rule_id}-${index}`}>
-                <td>{issue.rule_name}</td>
-                <td>{issue.material_number || issue.material}</td>
-                <td>{issue.routing_group || issue.routing_or_bom}</td>
-                <td>{issue.operation_number}</td>
-                <td>{issue.bom_component || issue.operation_or_component}</td>
-                <td>{issue.wrong_value}</td>
-                <td>{issue.expected_logic}</td>
-                <td>{issue.source_sap_table}.{issue.source_sap_field}</td>
-                <td><span className={`badge ${issue.severity}`}>{issue.severity}</span></td>
-                <td>{issue.confidence}</td>
-                <td>{issue.automation_risk}</td>
-                <td>{issue.business_explanation}</td>
-                <td>{issue.recommended_action}</td>
-              </tr>
-            ))}
-            {!issues.length && (
+
+      {issues.length > 0 ? (
+        <div className="tableWrap">
+          <table className="table-results">
+            <thead>
               <tr>
-                <td colSpan="13" className="empty">No issues loaded. Run validations.</td>
+                <th>Rule</th>
+                <th>Material</th>
+                <th>Routing group</th>
+                <th>Operation</th>
+                <th>BOM/component</th>
+                <th>Wrong value</th>
+                <th>Expected logic</th>
+                <th>SAP source</th>
+                <th>Severity</th>
+                <th>Confidence</th>
+                <th>Risk</th>
+                <th>Explanation</th>
+                <th>Action</th>
               </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {issues.map((issue, index) => (
+                <tr key={`${issue.rule_id}-${index}`}>
+                  <td>{issue.rule_name}</td>
+                  <td>{issue.material_number || issue.material}</td>
+                  <td>{issue.routing_group || issue.routing_or_bom}</td>
+                  <td>{issue.operation_number}</td>
+                  <td>{issue.bom_component || issue.operation_or_component}</td>
+                  <td>{issue.wrong_value}</td>
+                  <td>{issue.expected_logic}</td>
+                  <td>{issue.source_sap_table}.{issue.source_sap_field}</td>
+                  <td><span className={`badge ${issue.severity}`}>{issue.severity}</span></td>
+                  <td>{issue.confidence}</td>
+                  <td>{issue.automation_risk}</td>
+                  <td>{issue.business_explanation}</td>
+                  <td>{issue.recommended_action}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="panel empty-state-panel">
+          <div className="empty-state-icon">
+            <ShieldCheck size={48} color="var(--color-success)" />
+          </div>
+          <h3>Your SAP Data is Clean</h3>
+          <p>No master-data issues or routing violations were detected in the active dataset. All records match the active business rules perfectly.</p>
+          
+          <div className="empty-state-checks">
+            <div className="check-item"><Check size={14} /> <span>All active BOM components verified</span></div>
+            <div className="check-item"><Check size={14} /> <span>All routing group operations checked</span></div>
+            <div className="check-item"><Check size={14} /> <span>Deterministic and NLP rules applied</span></div>
+          </div>
+
+          <div className="empty-state-actions">
+            <button className="primary" onClick={runAll} disabled={busy}>
+              <RefreshCw size={14} className={busy ? "spinIcon" : ""} /> {busy ? "Running Checks..." : "Re-run Validation"}
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
+
 
 class ErrorBoundary extends React.Component {
   constructor(props) {

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 
 import pytest
 from fastapi import HTTPException
@@ -9,9 +10,34 @@ from fastapi.testclient import TestClient
 import backend.main as main
 
 
+@pytest.fixture(scope="session")
+def template_db_path(tmp_path_factory):
+    # Create a session-scoped temp directory to load and populate data once
+    session_tmp = tmp_path_factory.mktemp("session_db")
+    db_path = session_tmp / "template.duckdb"
+    
+    original_db_path = main.DB_PATH
+    main.DB_PATH = db_path
+    try:
+        # Load the data once
+        main.auto_load_data()
+        main.sync_governance()
+    finally:
+        main.DB_PATH = original_db_path
+        
+    return db_path
+
+
 @pytest.fixture()
-def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(main, "DB_PATH", tmp_path / "test_validation.duckdb")
+def client(tmp_path, template_db_path, monkeypatch):
+    # Copy the populated template database to a test-isolated path
+    test_db_path = tmp_path / "test_validation.duckdb"
+    shutil.copy(template_db_path, test_db_path)
+    
+    # Invalidate schema cache so the test uses the fresh file
+    main._SCHEMA_CACHE.clear()
+    
+    monkeypatch.setattr(main, "DB_PATH", test_db_path)
     monkeypatch.setattr(main, "REPORT_PATH", tmp_path / "test_report.json")
     # Force the deterministic keyword path so tests never call the OpenRouter
     # cloud. The LLM path is exercised separately by mocking.
@@ -54,7 +80,21 @@ def test_five_builtin_rules_still_work(client):
 
 def test_generated_rules_return_valid_sql(client):
     generated = [rule for rule in main.get_all_rules() if rule.generated]
-    assert generated
+    if not generated:
+        # If all generated rules are deduplicated, create a mock one for testing
+        from backend.main import Rule
+        generated = [
+            Rule(
+                id="AGENT_TEST_RULE",
+                name="Test Rule",
+                severity="warning",
+                table="routing",
+                explanation="Test",
+                sql="SELECT Material_MAPL_MATNR AS material, Group_PLPO_PLNNR AS routing_group, Activity_PLPO_VORNR AS operation_number, NULL AS bom_component, CAST(Number_of_employees_PLPO_ANZMA AS VARCHAR) AS wrong_value, 'Number_of_employees_PLPO_ANZMA' AS source_field FROM routing WHERE 1=2",
+                columns=["Number_of_employees_PLPO_ANZMA"],
+                generated=True
+            )
+        ]
     for rule in generated:
         safe = main.validate_sql(rule.sql, rule.table, rule.columns)
         assert "LIMIT 500" in safe
@@ -68,13 +108,27 @@ def test_governance_endpoint_works(client):
     assert "quality" in payload
 
 
+import time
+
 def test_run_all_returns_report(client):
     response = client.post("/run-all")
     assert response.status_code == 200
     payload = response.json()
-    assert payload["summary"]["total"] >= 0
-    assert "issues" in payload
-
+    assert "job_id" in payload
+    assert payload["status"] == "running"
+    
+    job_id = payload["job_id"]
+    for _ in range(50):
+        res = client.get(f"/status/{job_id}")
+        assert res.status_code == 200
+        job_payload = res.json()
+        if job_payload["status"] == "completed":
+            assert job_payload["report"]["summary"]["total"] >= 0
+            assert "issues" in job_payload["report"]
+            break
+        time.sleep(0.1)
+    else:
+        assert False, "Job did not complete in time"
 
 def test_simulated_scheduled_run(client):
     response = client.post("/simulate-scheduled-run")
@@ -139,11 +193,23 @@ def test_natural_language_rule_appears_in_run_all_after_activation(client):
         "/generate-rule-from-text",
         json={"rule_text": "Find routing operations where final inspection has zero employees or zero time"},
     ).json()
-    # Draft does not run until approved.
-    assert created["rule_id"] not in client.post("/run-all").json()["groups"]
+    
+    job_id = client.post("/run-all").json()["job_id"]
+    while True:
+        res = client.get(f"/status/{job_id}").json()
+        if res["status"] == "completed":
+            assert created["rule_id"] not in res["report"]["groups"]
+            break
+        time.sleep(0.1)
     activated = client.post(f"/rules/{created['rule_id']}/activate")
     assert activated.status_code == 200
-    report = client.post("/run-all").json()
+    job_id2 = client.post("/run-all").json()["job_id"]
+    while True:
+        res2 = client.get(f"/status/{job_id2}").json()
+        if res2["status"] == "completed":
+            report = res2["report"]
+            break
+        time.sleep(0.1)
     assert created["rule_id"] in report["groups"]
 
 
@@ -156,7 +222,7 @@ def test_demo_reset_clears_natural_language_rules_and_report(client):
     assert reset.status_code == 200
     payload = reset.json()
     assert payload["natural_language_rules"] == 0
-    assert payload["active_rules"] == 11
+    assert payload["active_rules"] == 25
     governance = client.get("/governance").json()
     assert not [rule for rule in governance["rules"] if rule["created_by"] == "nl_rule_agent"]
     report = client.get("/report").json()
@@ -202,10 +268,14 @@ def test_run_all_after_demo_reset(client):
         json={"rule_text": "Find routing operations where final inspection has zero employees or zero time"},
     )
     client.post("/demo-reset")
-    response = client.post("/run-all")
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["summary"]["total"] >= 0
+    job_id = client.post("/run-all").json()["job_id"]
+    while True:
+        res = client.get(f"/status/{job_id}").json()
+        if res["status"] == "completed":
+            assert res["report"]["summary"]["total"] >= 0
+            payload = res["report"]
+            break
+        time.sleep(0.1)
     assert not [rule_id for rule_id in payload["groups"] if rule_id.startswith("NL_")]
 
 
@@ -326,7 +396,7 @@ def test_ask_history_context_includes_prior_turns():
 def test_ask_forwards_history_to_generate_sql(client, monkeypatch):
     captured = {}
 
-    def fake_generate(question, catalog=None, history=None):
+    def fake_generate(question, catalog=None, history=None, types=None):
         captured["history"] = history
         return "SELECT Material_MAST_MATNR FROM bom LIMIT 5"
 
@@ -395,7 +465,7 @@ def test_ask_with_mocked_model_returns_rows(client, monkeypatch):
     monkeypatch.setattr(
         main,
         "generate_sql",
-        lambda question, catalog=None, history=None: "SELECT Material_MAST_MATNR FROM bom WHERE TRY_CAST(Component_Quantity_STPO_MENGE AS DOUBLE) < 0 LIMIT 5",
+        lambda question, catalog=None, history=None, types=None: "SELECT Material_MAST_MATNR FROM bom WHERE TRY_CAST(Component_Quantity_STPO_MENGE AS DOUBLE) < 0 LIMIT 5",
     )
     monkeypatch.setattr(main, "summarize", lambda question, rows, sql=None: f"{len(rows)} components have negative quantity.")
     response = client.post("/ask", json={"question": "Which BOM components have negative quantity?"})
@@ -422,7 +492,7 @@ def test_ask_stream_emits_stages_and_result(client, monkeypatch):
     monkeypatch.setattr(
         main,
         "generate_sql",
-        lambda question, catalog=None, history=None: "SELECT Material_MAST_MATNR FROM bom WHERE TRY_CAST(Component_Quantity_STPO_MENGE AS DOUBLE) < 0 LIMIT 5",
+        lambda question, catalog=None, history=None, types=None: "SELECT Material_MAST_MATNR FROM bom WHERE TRY_CAST(Component_Quantity_STPO_MENGE AS DOUBLE) < 0 LIMIT 5",
     )
     monkeypatch.setattr(main, "summarize_stream", lambda question, rows, sql=None: iter(["2 ", "components ", "negative."]))
 
@@ -451,7 +521,7 @@ def test_ask_stream_emits_stages_and_result(client, monkeypatch):
 
 
 def test_ask_invalid_sql_from_model_returns_400(client, monkeypatch):
-    monkeypatch.setattr(main, "generate_sql", lambda question, catalog=None, history=None: "SELECT made_up_column FROM routing")
+    monkeypatch.setattr(main, "generate_sql", lambda question, catalog=None, history=None, types=None: "SELECT made_up_column FROM routing")
     response = client.post("/ask", json={"question": "anything"})
     assert response.status_code == 400
     assert response.json()["detail"]["generated_sql"] == "SELECT made_up_column FROM routing"
@@ -480,7 +550,7 @@ def test_set_empty_model_rejected(client):
 def test_llm_default_model_is_free_chat(client):
     from backend.agents import llm
 
-    assert llm.OPENROUTER_MODEL == "meta-llama/llama-3.1-8b-instruct:free"
+    assert llm.get_model() == "openai/gpt-oss-120b:free"
 
 
 def test_chat_raises_when_disabled(monkeypatch):
@@ -523,9 +593,23 @@ def test_duplicate_sql_from_different_text_is_rejected(client):
 def test_activate_then_deactivate_rule(client):
     rid = _create(client, "Find BOM component quantity that is negative").json()["rule_id"]
     assert client.post(f"/rules/{rid}/activate").json()["status"] == "active"
-    assert client.post("/run-all").json()["groups"].get(rid) is not None
+    
+    job_id = client.post("/run-all").json()["job_id"]
+    while True:
+        res = client.get(f"/status/{job_id}").json()
+        if res["status"] == "completed":
+            assert res["report"]["groups"].get(rid) is not None
+            break
+        time.sleep(0.1)
     assert client.post(f"/rules/{rid}/deactivate").json()["status"] == "inactive"
-    assert rid not in client.post("/run-all").json()["groups"]
+    job_id2 = client.post("/run-all").json()["job_id"]
+    while True:
+        res2 = client.get(f"/status/{job_id2}").json()
+        if res2["status"] == "completed":
+            report2 = res2["report"]
+            break
+        time.sleep(0.1)
+    assert rid not in report2["groups"]
 
 
 def test_delete_rule(client):

@@ -1,6 +1,6 @@
 # Routing Guard - SAP Master Data Quality & AI Validation Workspace
 
-**Routing Guard** is a read-only, enterprise-grade validation application for auditing SAP routing and BOM (Bill of Materials) master data from Databricks Excel exports. It empowers business users to discover, compile, and govern complex SQL validations in plain English—without writing code, querying databases, or touching SAP production systems directly.
+**Routing Guard** is a read-only, enterprise-grade validation application for auditing SAP routing and BOM (Bill of Materials) master data from Databricks Excel exports. It empowers business users to discover, compile, and govern complex SQL validations in plain English-without writing code, querying databases, or touching SAP production systems directly.
 
 The application is built on a swappable local-to-cloud data architecture, secured by a strict read-only SQL parser, and wrapped in a typography-first, borderless open-canvas visual interface.
 
@@ -24,15 +24,18 @@ This console provides administrators, developers, and data owners with deep visi
 
 ## Design Philosophy & Recent Visual Polishes
 
-The user interface is designed around a flat, high-contrast, typography-first aesthetic (utilizing Google Fonts *Outfit* for displays and *Inter* for body text) on a warm off-white sand canvas (`#fafaf8`). We have recently refined the entire interface to eliminate cluttered borders and boxes:
+The user interface is designed around a flat, high-contrast, typography-first aesthetic (utilizing Google Fonts *Outfit* for displays and *Inter* for body text) on a warm off-white sand canvas (`#fafaf8`). We have recently refined the entire workspace to ensure a premium, handcrafted, and completely cohesive look and feel:
 
-* **Borderless Open Canvas**: We stripped borders, backgrounds, and shadows from the card panels (`.panel`) in the **Create Rule** and **Governance (Admin)** tabs. Content sits directly on the sand background, matching the clean canvas aesthetic of the **Ask Anything** chat view.
-* **Text-Wrapped Horizontal Scroll Templates**: Suggested rule template cards are organized in a horizontal scrolling row (`.suggestScroll`). Cards are locked to a readable `220px` width with `white-space: normal`, ensuring that titles and descriptions wrap onto multiple lines with zero horizontal clipping.
-* **Technical SAP Field Badges**: SAP tables and fields (e.g. `PLPO.ANZMA`) are styled as technical tag chips (`.techTag`) using a clean monospaced font, a soft gray-sand background (`#f4f3ee`), and a thin border to separate them from status badges.
-* **Highlight Business Impact Callout**: Redesigned the Business Impact display into a dedicated callout box (`.businessImpactBox`) featuring a bold, category-colored label and a deep orange accent left border.
-* **Prompt Clear Utility**: Added a dynamic *"Clear text"* button next to the custom prompt textarea label that appears only when text is present, enabling one-click resets.
-* **Global Header Cleanup**: Removed the "Schedule" button to streamline the global actions bar down to core operations (Upload, Refresh, Reset, Run All).
-* **Sidebar Toggle Hover Specificity**: Resolved a CSS specificity bug, ensuring that hovering over the collapse/expand sidebar button performs a clean, 100% transparent icon highlight, with zero background container highlights.
+* **Premium Card Enclosures & Spacing**: Restored solid card panels (`.panel`) with deep dual-layer shadows, rounded corners, and padding to the **Governance** tab, replacing unstyled, flat borderless container overrides.
+* **Clickable Carousel Arrow Controls**: Integrated Lucide-based carousel arrow scroll buttons (`ChevronLeft`/`ChevronRight`) directly into the template selector header. Clicking them smoothly slides templates left and right, eliminating default browser scrollbar arrows.
+* **Uniform Card Heights**: Set a consistent `min-height: 140px` on all suggest template cards to ensure they align in a perfectly uniform grid row.
+* **Custom SQL Syntax Highlighting**: Developed a zero-dependency React SQL syntax highlighter (`HighlightedSql`) that tokenizes and colorizes SQL keywords, functions, strings, numbers, and comments inside a premium midnight-obsidian editor theme.
+* **High-Contrast Floating Sidebar Toggle**: Fixed vertical squishing on the sticky drawer button (`height: 48px !important`) and gave it a high-contrast dark obsidian background, crisp white text, and a glowing flame-orange left border. On hover, it shifts to glowing orange, scales up, and slides leftwards.
+* **Clean Validation Empty State**: Replaced the basic, empty table shell with a gorgeous full-width validation-clean dashboard panel featuring an animated green check shield, a detailed verification checklist, and a prominent re-run action button.
+* **Chat Details Expanded by Default**: Configured the **Ask Anything** workspace to automatically render SQL queries and result tables in a fully expanded view upon response generation.
+* **Fluid-Responsive Columns**: Implemented fluid-responsive flexbasis proportions for split-pane views, ensuring they scale down gracefully on medium screens and prevent horizontal layout overflows when sidebars are expanded.
+* **Smart Badge Formatting**: The warning formatter normalizes spacing and underscores, transforming long, raw API warning strings into compact, highly legible badges (e.g. `"DUPLICATE SHAPE"` instead of `"DUPLICATE OR OVERLAP RESULT SHAPE"`).
+* **Sidebar Close Buttons**: Sidebar close buttons utilize custom-styled circular designs (`.closeBtn`) that smoothly rotate on hover and transition to a soft red background.
 * **Orange Tab Icon**: Updated the browser tab favicon to match the brand's primary orange-flame accent color (`#e8491d`).
 
 ---

@@ -105,7 +105,7 @@ def generate_rules(parsed_schema: dict[str, list[dict[str, Any]]]) -> list[dict[
                 "sql": """
                     SELECT
                       Material_MAST_MATNR AS material,
-                      NULL AS routing_group,
+                      Bill_of_Material_STPO_STLNR AS routing_group,
                       NULL AS operation_number,
                       Component_STPO_IDNRK AS bom_component,
                       CAST(Component_Quantity_STPO_MENGE AS VARCHAR) AS wrong_value,
@@ -131,7 +131,7 @@ def generate_rules(parsed_schema: dict[str, list[dict[str, Any]]]) -> list[dict[
                 "sql": """
                     SELECT
                       Material_MAST_MATNR AS material,
-                      NULL AS routing_group,
+                      Bill_of_Material_STPO_STLNR AS routing_group,
                       NULL AS operation_number,
                       Component_STPO_IDNRK AS bom_component,
                       CAST(Component_UoM_STPO_MEINS AS VARCHAR) AS wrong_value,
@@ -157,7 +157,7 @@ def generate_rules(parsed_schema: dict[str, list[dict[str, Any]]]) -> list[dict[
                 "sql": """
                     SELECT
                       Material_MAST_MATNR AS material,
-                      NULL AS routing_group,
+                      Bill_of_Material_STPO_STLNR AS routing_group,
                       NULL AS operation_number,
                       Component_STPO_IDNRK AS bom_component,
                       CAST(Component_Scrap__STPO_AUSCH AS VARCHAR) AS wrong_value,
