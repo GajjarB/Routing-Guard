@@ -1,17 +1,17 @@
-# Routing Guard — SAP Master Data Validation Workspace
+# Routing Guard - SAP Master Data Validation Workspace
 
 Routing Guard is a **read-only** full-stack application for validating SAP routing and BOM
 (Bill of Materials) master data exported from Databricks. Business users can author, run, and
-govern SQL data-quality checks described in plain English — without writing SQL, querying
+govern SQL data-quality checks described in plain English - without writing SQL, querying
 databases directly, or touching SAP production systems.
 
 The system is built around three guarantees:
 
-1. **Read-only by construction** — every generated or user-typed query passes through a SQLGlot
+1. **Read-only by construction** - every generated or user-typed query passes through a SQLGlot
    SELECT-only safety gate before execution. Write/DDL statements are rejected.
-2. **Catalog-grounded** — generated SQL may only reference tables and columns that exist in the
+2. **Catalog-grounded** - generated SQL may only reference tables and columns that exist in the
    live schema catalog, which blocks SQL injection and LLM hallucination.
-3. **Swappable data layer** — the same code runs against a local DuckDB "mock Databricks" or a
+3. **Swappable data layer** - the same code runs against a local DuckDB "mock Databricks" or a
    real Databricks SQL Warehouse. Go-live is a config change, not a code change.
 
 ---
@@ -43,7 +43,7 @@ The system is built around three guarantees:
 
 1. A user describes a check in plain English ("Flag BOM components where the component quantity is
    zero or missing").
-2. `agents/spec_extractor.py` asks the OpenRouter LLM to fill a small **structured JSON spec** —
+2. `agents/spec_extractor.py` asks the OpenRouter LLM to fill a small **structured JSON spec** -
    the model never emits SQL. With no API key, a deterministic keyword extractor is used instead.
 3. `agents/rule_compiler.py` validates every field in the spec against the live catalog and
    compiles it into **templated, parameterized, read-only SQL**. A hallucinated column is rejected
@@ -54,7 +54,7 @@ The system is built around three guarantees:
 **Ask Anything (`/ask`)** uses a similar flow: the model writes a single grounded `SELECT`, which
 is gated and executed; a second model call phrases a one-line answer from the returned rows.
 
-**DataSource abstraction (`backend/datasource.py`)** — everything above this layer talks to a
+**DataSource abstraction (`backend/datasource.py`)** - everything above this layer talks to a
 `DataSource` Protocol, never to a database. Both implementations return the same result envelope
 shaped like the Databricks SQL Statement Execution REST API:
 
@@ -113,7 +113,7 @@ bvc/
 
 ## Configuration
 
-Copy the template and edit as needed. Every variable is optional — defaults run fully offline and
+Copy the template and edit as needed. Every variable is optional - defaults run fully offline and
 free:
 
 ```bash
@@ -132,7 +132,7 @@ cp .env.example .env
 | `RULE_AUTO_ACTIVATE` | `false` | `true` → new rules go live without manual approval. |
 | `MAX_NL_RULES` | `200` | Ceiling on stored business rules. |
 | `RULE_RATE_LIMIT_PER_MIN` | `50` | Per-IP rule-creation rate limit. |
-| `DATABRICKS_HOST` / `DATABRICKS_WAREHOUSE_ID` / `DATABRICKS_TOKEN` | — | Required only in `databricks` mode. |
+| `DATABRICKS_HOST` / `DATABRICKS_WAREHOUSE_ID` / `DATABRICKS_TOKEN` | - | Required only in `databricks` mode. |
 | `DATABRICKS_CATALOG` / `DATABRICKS_SCHEMA` | `dev_gold` / `GX_P` | Databricks catalog/schema. |
 
 ---
@@ -236,32 +236,32 @@ All state-changing endpoints require an `X-API-Key` header when `APP_API_KEY` is
 
 ## Workspaces
 
-- **Validation Dashboard** — health overview: active rules, detected issues, critical alerts,
+- **Validation Dashboard** - health overview: active rules, detected issues, critical alerts,
   last-run timestamp.
-- **Schema Explorer** — maps cryptic SAP column names (`[Description]_[Table]_[Field]`, e.g.
+- **Schema Explorer** - maps cryptic SAP column names (`[Description]_[Table]_[Field]`, e.g.
   `Number_of_employees_PLPO_ANZMA`) to business descriptions, source tables, and functional areas.
-- **Ask Anything** — plain-English Q&A; compiles to a grounded SELECT and returns exact values.
-- **Create Rule** — NL-to-SQL compiler; saves a catalog-validated, read-only Draft rule.
-- **Governance** — full rule lifecycle (Draft → Active → Inactive → Deleted) with duplicate,
+- **Ask Anything** - plain-English Q&A; compiles to a grounded SELECT and returns exact values.
+- **Create Rule** - NL-to-SQL compiler; saves a catalog-validated, read-only Draft rule.
+- **Governance** - full rule lifecycle (Draft → Active → Inactive → Deleted) with duplicate,
   overlap, and contradiction audits.
-- **Results** — table of detected anomalies (rule, material, routing group, operation, bad value,
+- **Results** - table of detected anomalies (rule, material, routing group, operation, bad value,
   expected logic, recommended fix), exportable as CSV/JSON.
 
 ---
 
 ## Security & Safety Gates
 
-- **SELECT-only guard** — all SQL is parsed with SQLGlot; any statement containing `INSERT`,
+- **SELECT-only guard** - all SQL is parsed with SQLGlot; any statement containing `INSERT`,
   `UPDATE`, `DELETE`, `DROP`, `ALTER`, `CREATE`, `TRUNCATE`, or `MERGE` is rejected with HTTP 400.
-- **Catalog constraints** — generated SQL may only reference catalog-known tables/columns.
-- **No SAP write path** — the application is strictly read-only against all data sources.
-- **Auth & rate limiting** — optional `APP_API_KEY` gates state-changing endpoints; rule creation
+- **Catalog constraints** - generated SQL may only reference catalog-known tables/columns.
+- **No SAP write path** - the application is strictly read-only against all data sources.
+- **Auth & rate limiting** - optional `APP_API_KEY` gates state-changing endpoints; rule creation
   is per-IP rate-limited and capped by `MAX_NL_RULES`.
 
 ---
 
 ## License & Attribution
 
-No open-source license has been assigned — treat this repository as **proprietary / internal MVP**
+No open-source license has been assigned - treat this repository as **proprietary / internal MVP**
 unless a `LICENSE` file is added. Third-party dependency licenses are listed in
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
