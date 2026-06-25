@@ -72,6 +72,8 @@ log = logging.getLogger("routing-guard")
 DB_LOCK = RLock()
 
 # --- Governance config (all overridable via env) ---------------------------
+from threading import Lock
+
 NL_AGENT = "nl_rule_agent"  # internal lineage tag for business-authored rules
 # New business rules start as drafts and must be approved before they run, so a
 # single submission cannot silently enter the scheduled validation set.
@@ -80,6 +82,7 @@ RULE_AUTO_ACTIVATE = os.environ.get("RULE_AUTO_ACTIVATE", "false").strip().lower
 MAX_NL_RULES = int(os.environ.get("MAX_NL_RULES", "200"))
 # Per-IP rule-creation rate limit (creations per rolling minute).
 RULE_RATE_LIMIT_PER_MIN = int(os.environ.get("RULE_RATE_LIMIT_PER_MIN", "20"))
+_RATE_LIMIT_LOCK = Lock()
 _RATE_BUCKET: dict[str, list[float]] = {}
 
 
@@ -99,14 +102,15 @@ def rate_limit(request: Request) -> None:
     """In-process per-IP token bucket. No external dependency."""
     client_ip = request.client.host if request.client else "unknown"
     now = monotonic()
-    recent = [t for t in _RATE_BUCKET.get(client_ip, []) if now - t < 60.0]
-    if len(recent) >= RULE_RATE_LIMIT_PER_MIN:
-        raise HTTPException(
-            status_code=429,
-            detail=f"Rate limit: max {RULE_RATE_LIMIT_PER_MIN} rule creations/minute. Wait and retry.",
-        )
-    recent.append(now)
-    _RATE_BUCKET[client_ip] = recent
+    with _RATE_LIMIT_LOCK:
+        recent = [t for t in _RATE_BUCKET.get(client_ip, []) if now - t < 60.0]
+        if len(recent) >= RULE_RATE_LIMIT_PER_MIN:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Rate limit: max {RULE_RATE_LIMIT_PER_MIN} rule creations/minute. Wait and retry.",
+            )
+        recent.append(now)
+        _RATE_BUCKET[client_ip] = recent
 
 # ── Admin observability ────────────────────────────────────────────────────
 _admin_log: collections.deque = collections.deque(maxlen=500)
@@ -952,13 +956,18 @@ def parse_column(column_name: str) -> dict[str, str]:
     }
 
 
+_SCHEMA_CACHE: dict[str, set[str]] = {}
+
+
 def existing_columns(table: str) -> set[str]:
-    with con() as db:
-        try:
-            rows = db.execute(f"DESCRIBE {table}").fetchall()
-        except duckdb.CatalogException:
-            return set()
-    return {r[0] for r in rows}
+    if table not in _SCHEMA_CACHE:
+        with con() as db:
+            try:
+                rows = db.execute(f"DESCRIBE {table}").fetchall()
+                _SCHEMA_CACHE[table] = {r[0] for r in rows}
+            except duckdb.CatalogException:
+                return set()
+    return _SCHEMA_CACHE[table]
 
 
 def all_known_columns() -> set[str]:
@@ -1076,9 +1085,26 @@ def load_nl_rules() -> list[Rule]:
     return [nl_rule_to_rule(row) for row in rows]
 
 
+_DUPLICATE_MAPPING = {
+    "AGENT_ROUTING_EMPLOYEE_COUNT_MISSING": "ROUTING_ZERO_EMPLOYEE_NONFINAL",
+    "AGENT_ROUTING_WORK_CENTER_MISSING": "ROUTING_WORK_CENTER_MISSING",
+    "AGENT_ROUTING_BASE_QTY_NONPOSITIVE": "ROUTING_ZERO_BASE_QUANTITY",
+    "AGENT_BOM_COMPONENT_QTY_MISSING_OR_ZERO": "BOM_ZERO_COMPONENT_QTY",
+    "AGENT_BOM_COMPONENT_UOM_MISSING": "BOM_MISSING_UOM",
+    "AGENT_BOM_COMPONENT_SCRAP_ZERO": "BOM_MISSING_SCRAP",
+}
+
+
 def get_all_rules() -> list[Rule]:
     generated = [generated_rule_to_rule(rule) for rule in generate_rules(parsed_schema())]
-    return RULES + generated + load_nl_rules()
+    built_in_ids = {r.id for r in RULES}
+    unique_generated = []
+    for g in generated:
+        equivalent_id = _DUPLICATE_MAPPING.get(g.id)
+        if equivalent_id and equivalent_id in built_in_ids:
+            continue
+        unique_generated.append(g)
+    return RULES + unique_generated + load_nl_rules()
 
 
 def governance_columns() -> str:
@@ -1244,7 +1270,10 @@ def update_governance_run(rule: Rule, issue_count: int) -> None:
 
 def validate_sql(sql: str, table: str, rule_columns: list[str]) -> str:
     try:
-        tree = sqlglot.parse_one(sql, read="duckdb")
+        statements = sqlglot.parse(sql, read="duckdb")
+        if len(statements) != 1:
+            raise HTTPException(status_code=400, detail="Only a single SQL statement is allowed")
+        tree = statements[0]
     except sqlglot.errors.ParseError as exc:
         raise HTTPException(status_code=400, detail=f"SQL parse failed: {exc}") from exc
     if not isinstance(tree, exp.Select) and tree.find(exp.Select) is None:
@@ -1285,7 +1314,10 @@ def validate_query(sql: str, limit: int = 200) -> str:
     row count. Any unknown table or hallucinated column is rejected.
     """
     try:
-        tree = sqlglot.parse_one(sql, read="duckdb")
+        statements = sqlglot.parse(sql, read="duckdb")
+        if len(statements) != 1:
+            raise HTTPException(status_code=400, detail="Only a single SQL statement is allowed")
+        tree = statements[0]
     except sqlglot.errors.ParseError as exc:
         raise HTTPException(status_code=400, detail=f"SQL parse failed: {exc}") from exc
     if tree is None or (not isinstance(tree, exp.Select) and tree.find(exp.Select) is None):
@@ -1324,6 +1356,7 @@ def load_excel(path: Path, table: str) -> dict[str, Any]:
         db.execute(f"DROP TABLE IF EXISTS {table}")
         db.register("incoming_df", df)
         db.execute(f"CREATE TABLE {table} AS SELECT * FROM incoming_df")
+    _SCHEMA_CACHE.clear()
     log.info("loaded table=%s rows=%s columns=%s path=%s", table, len(df), len(df.columns), path)
     return {"table": table, "rows": len(df), "columns": len(df.columns), "file": path.name}
 
@@ -1436,7 +1469,14 @@ def build_report(results: list[dict[str, Any]]) -> dict[str, Any]:
 def active_base_rules() -> list[Rule]:
     ensure_data_loaded()
     generated = [generated_rule_to_rule(rule) for rule in generate_rules(parsed_schema())]
-    return RULES + generated
+    built_in_ids = {r.id for r in RULES}
+    unique_generated = []
+    for g in generated:
+        equivalent_id = _DUPLICATE_MAPPING.get(g.id)
+        if equivalent_id and equivalent_id in built_in_ids:
+            continue
+        unique_generated.append(g)
+    return RULES + unique_generated
 
 
 
@@ -1485,6 +1525,7 @@ def demo_reset() -> dict[str, Any]:
     if not routing_path.exists() or not bom_path.exists():
         raise HTTPException(status_code=500, detail="Sample Excel files are missing from data/.")
 
+    _SCHEMA_CACHE.clear()
     loaded = [load_excel(routing_path, "routing"), load_excel(bom_path, "bom")]
     ensure_governance_table()
     with con() as db:

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { AlertTriangle, Bot, Check, Copy, Database, Download, FileJson, FileUp, History, ListChecks, MessageSquare, Mic, MicOff, Play, Power, PlusCircle, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Timer, Trash2, User, UserCheck, Sidebar, Plus, Inbox, Shapes, Briefcase, Code, Palette } from "lucide-react";
+import { AlertTriangle, Bot, Check, Copy, Database, Download, FileJson, FileUp, History, ListChecks, MessageSquare, Mic, MicOff, Play, Power, PlusCircle, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Timer, Trash2, User, UserCheck, Sidebar, Plus, Inbox, Shapes, Briefcase, Code, Palette, Settings } from "lucide-react";
 import "./styles.css";
 
 const API = "http://127.0.0.1:8000";
@@ -430,6 +430,18 @@ function App() {
               {sidebarExpanded && <span className="nav-label">Results</span>}
               {!sidebarExpanded && <span className="sidebar-tooltip">Results</span>}
             </button>
+
+            <button 
+              className={`nav-item ${tab === "settings" ? "active" : ""}`} 
+              onClick={() => setTab("settings")} 
+              title={sidebarExpanded ? "" : "Settings"}
+            >
+              <div className="nav-icon-wrapper">
+                <Settings size={20} />
+              </div>
+              {sidebarExpanded && <span className="nav-label">Settings</span>}
+              {!sidebarExpanded && <span className="sidebar-tooltip">Settings</span>}
+            </button>
           </div>
         </nav>
       </aside>
@@ -447,6 +459,7 @@ function App() {
                 {tab === "ask" && "Ask questions about your routing and BOM data"}
                 {tab === "governance" && "Rule history, approval status, and quality warnings"}
                 {tab === "results" && "Issues detected from the latest validation run"}
+                {tab === "settings" && "Configure application authentication and credentials"}
               </p>
             </div>
             <div className="actions">
@@ -493,6 +506,7 @@ function App() {
           <div style={{ display: tab === "ask" ? "contents" : "none" }}><div className="tab-fade-in-chat"><AskAnything /></div></div>
           {tab === "governance" && <div className="tab-fade-in"><Governance governance={governance} onChange={load} /></div>}
           {tab === "results" && <div className="tab-fade-in"><Results issues={issues} /></div>}
+          {tab === "settings" && <div className="tab-fade-in"><SettingsTab /></div>}
         </div>
       </div>
     </div>
@@ -1496,6 +1510,52 @@ function Results({ issues }) {
           </tbody>
         </table>
       </div>
+    </section>
+  );
+}
+
+function SettingsTab() {
+  const [apiKey, setApiKey] = useState(() => {
+    try {
+      return localStorage.getItem("appApiKey") || "";
+    } catch {
+      return "";
+    }
+  });
+  const [saved, setSaved] = useState(false);
+
+  const save = (e) => {
+    e.preventDefault();
+    try {
+      localStorage.setItem("appApiKey", apiKey.trim());
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    } catch (err) {
+      alert("Failed to save API key: " + err.message);
+    }
+  };
+
+  return (
+    <section className="panel" style={{ maxWidth: 600 }}>
+      <div className="createPanelHeader" style={{ marginBottom: 20 }}>
+        <h2>API settings</h2>
+        <p className="createPanelSub">Configure backend authorization and connection secrets.</p>
+      </div>
+      <form onSubmit={save} className="createFormSection">
+        <label className="fieldLabel" htmlFor="apiKeyInput" style={{ display: "block", marginBottom: 8 }}>X-API-Key / APP_API_KEY</label>
+        <input
+          id="apiKeyInput"
+          type="password"
+          value={apiKey}
+          placeholder="Enter API key (leave blank if backend does not require one)"
+          onChange={(e) => setApiKey(e.target.value)}
+          style={{ width: "100%", padding: "10px", borderRadius: "6px", border: "1px solid #ddd", background: "#fafaf8", color: "#1a1a1a", marginBottom: 15 }}
+        />
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <button type="submit" className="primary">Save Key</button>
+          {saved && <span style={{ color: "#e8491d", fontSize: "14px", display: "flex", alignItems: "center", gap: 4 }}><Check size={14} /> Saved to browser storage</span>}
+        </div>
+      </form>
     </section>
   );
 }
