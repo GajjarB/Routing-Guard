@@ -1,163 +1,181 @@
-# Routing Guard - SAP Master Data Quality & AI Validation Workspace
+# Routing Guard — SAP Master Data Validation Workspace
 
-**Routing Guard** is a read-only, enterprise-grade validation application for auditing SAP routing and BOM (Bill of Materials) master data from Databricks Excel exports. It empowers business users to discover, compile, and govern complex SQL validations in plain English-without writing code, querying databases, or touching SAP production systems directly.
+Routing Guard is a **read-only** full-stack application for validating SAP routing and BOM
+(Bill of Materials) master data exported from Databricks. Business users can author, run, and
+govern SQL data-quality checks described in plain English — without writing SQL, querying
+databases directly, or touching SAP production systems.
 
-The application is built on a swappable local-to-cloud data architecture, secured by a strict read-only SQL parser, and wrapped in a typography-first, borderless open-canvas visual interface.
+The system is built around three guarantees:
 
----
-
-## The Administrative Console (`http://localhost:8000/admin`)
-
-Routing Guard includes a built-in, real-time administrative and system monitoring dashboard served directly by the FastAPI backend at `http://localhost:8000/admin`. 
-
-This console provides administrators, developers, and data owners with deep visibility into the application's health, data pipelines, and AI compilers:
-
-* **Real-Time Live Log Stream**: Connects to the backend via a live Server-Sent Events (SSE) stream (`/api/admin/stream`). It outputs a scrolling console of structured system events, SQL compilation steps, LLM prompt payloads, and security safety gate audits as they occur.
-* **Run History Table**: Records a chronological, detailed audit of every validation run. It lists the timestamp, number of rules evaluated, total issues detected, and a breakdown of critical issues vs. warnings.
-* **Rule Statistics Bar**: Displays live counters for Total Rules, Active Rules, Critical Rules, Warning Rules, and the total number of issues identified in the last run.
-* **System Status & Integration Badges**:
-  * **Active Data Source**: Instantly shows if the app is in offline **Mock DuckDB** mode or connected to a live **Databricks SQL Warehouse**.
-  * **LLM Integration Status**: Shows if the OpenRouter API connection is active and displays the name of the active model (e.g., `openai/gpt-oss-120b:free`).
-* **Live Execution Control**: Includes a primary **"Run All Rules"** trigger button that executes the full validation suite and refreshes the stats and run history in real-time.
+1. **Read-only by construction** — every generated or user-typed query passes through a SQLGlot
+   SELECT-only safety gate before execution. Write/DDL statements are rejected.
+2. **Catalog-grounded** — generated SQL may only reference tables and columns that exist in the
+   live schema catalog, which blocks SQL injection and LLM hallucination.
+3. **Swappable data layer** — the same code runs against a local DuckDB "mock Databricks" or a
+   real Databricks SQL Warehouse. Go-live is a config change, not a code change.
 
 ---
 
-## Design Philosophy & Recent Visual Polishes
+## Architecture
 
-The user interface is designed around a flat, high-contrast, typography-first aesthetic (utilizing Google Fonts *Outfit* for displays and *Inter* for body text) on a warm off-white sand canvas (`#fafaf8`). We have recently refined the entire workspace to ensure a premium, handcrafted, and completely cohesive look and feel:
+```
+                     ┌──────────────────────────────────────────────┐
+  React SPA  ──────> │  FastAPI (backend/main.py)                   │
+ (frontend/) HTTP    │                                              │
+                     │   ┌────────────┐   ┌──────────────────────┐  │
+                     │   │ Agents     │   │ SQL Safety Gate      │  │
+                     │   │ (NL → spec │──>│ (SQLGlot SELECT-only)│  │
+                     │   │  → SQL)    │   └─────────┬────────────┘  │
+                     │   └────────────┘             │               │
+                     │                              ▼               │
+                     │                  ┌────────────────────────┐  │
+                     │                  │ DataSource (Protocol)  │  │
+                     │                  └───────┬────────┬───────┘  │
+                     └──────────────────────────┼────────┼──────────┘
+                                                ▼        ▼
+                                     DuckDB (mock)   Databricks REST
+                                     data/*.xlsx     (DATA_SOURCE=databricks)
+```
 
-* **Premium Card Enclosures & Spacing**: Restored solid card panels (`.panel`) with deep dual-layer shadows, rounded corners, and padding to the **Governance** tab, replacing unstyled, flat borderless container overrides.
-* **Clickable Carousel Arrow Controls**: Integrated Lucide-based carousel arrow scroll buttons (`ChevronLeft`/`ChevronRight`) directly into the template selector header. Clicking them smoothly slides templates left and right, eliminating default browser scrollbar arrows.
-* **Uniform Card Heights**: Set a consistent `min-height: 140px` on all suggest template cards to ensure they align in a perfectly uniform grid row.
-* **Custom SQL Syntax Highlighting**: Developed a zero-dependency React SQL syntax highlighter (`HighlightedSql`) that tokenizes and colorizes SQL keywords, functions, strings, numbers, and comments inside a premium midnight-obsidian editor theme.
-* **High-Contrast Floating Sidebar Toggle**: Fixed vertical squishing on the sticky drawer button (`height: 48px !important`) and gave it a high-contrast dark obsidian background, crisp white text, and a glowing flame-orange left border. On hover, it shifts to glowing orange, scales up, and slides leftwards.
-* **Clean Validation Empty State**: Replaced the basic, empty table shell with a gorgeous full-width validation-clean dashboard panel featuring an animated green check shield, a detailed verification checklist, and a prominent re-run action button.
-* **Chat Details Expanded by Default**: Configured the **Ask Anything** workspace to automatically render SQL queries and result tables in a fully expanded view upon response generation.
-* **Fluid-Responsive Columns**: Implemented fluid-responsive flexbasis proportions for split-pane views, ensuring they scale down gracefully on medium screens and prevent horizontal layout overflows when sidebars are expanded.
-* **Smart Badge Formatting**: The warning formatter normalizes spacing and underscores, transforming long, raw API warning strings into compact, highly legible badges (e.g. `"DUPLICATE SHAPE"` instead of `"DUPLICATE OR OVERLAP RESULT SHAPE"`).
-* **Sidebar Close Buttons**: Sidebar close buttons utilize custom-styled circular designs (`.closeBtn`) that smoothly rotate on hover and transition to a soft red background.
-* **Orange Tab Icon**: Updated the browser tab favicon to match the brand's primary orange-flame accent color (`#e8491d`).
+### How it works
+
+**Natural-language → SQL pipeline (never LLM-writes-SQL directly for rules):**
+
+1. A user describes a check in plain English ("Flag BOM components where the component quantity is
+   zero or missing").
+2. `agents/spec_extractor.py` asks the OpenRouter LLM to fill a small **structured JSON spec** —
+   the model never emits SQL. With no API key, a deterministic keyword extractor is used instead.
+3. `agents/rule_compiler.py` validates every field in the spec against the live catalog and
+   compiles it into **templated, parameterized, read-only SQL**. A hallucinated column is rejected
+   here, before any execution.
+4. The SQL passes the SELECT-only safety gate, runs through the `DataSource`, and the rule is
+   saved as a **Draft** (or auto-activated if `RULE_AUTO_ACTIVATE=true`).
+
+**Ask Anything (`/ask`)** uses a similar flow: the model writes a single grounded `SELECT`, which
+is gated and executed; a second model call phrases a one-line answer from the returned rows.
+
+**DataSource abstraction (`backend/datasource.py`)** — everything above this layer talks to a
+`DataSource` Protocol, never to a database. Both implementations return the same result envelope
+shaped like the Databricks SQL Statement Execution REST API:
+
+| Implementation | Mode | Notes |
+|----------------|------|-------|
+| `DuckDBDataSource` | `DATA_SOURCE=mock` (default) | Loads `data/*.xlsx` into a local DuckDB file. Fully offline. |
+| `DatabricksRestDataSource` | `DATA_SOURCE=databricks` | Calls the real Databricks REST API over httpx. |
 
 ---
 
-## Core Features & Workspaces
+## Project Structure
 
-### 1. Interactive Validation Dashboard
-Overview of validation health, displaying key metrics (active rules, detected issues, critical alerts), the timestamp of the last run, and the latest rule additions.
-
-### 2. Schema Explorer
-Maps cryptic SAP-style column names (following the convention `[Description]_[SAP_Table]_[SAP_Field]`, such as `Number_of_employees_PLPO_ANZMA`) into clear business descriptions, their source tables, and their functional business areas (BOM, Routing, Costing, etc.).
-
-### 3. Ask Anything (AI Chat Workspace)
-An open-canvas chat interface where users can ask plain-English questions about their data (e.g., *"How many routing operations have zero employees?"*). The system compiles the question into SQL, runs it, and presents exact values (grouped by routing group) with zero rounding or approximations.
-
-### 4. Create Rule (NL-to-SQL Compiler)
-Allows users to describe a validation idea in plain English. The backend compiles the text into a catalog-validated, read-only SQL query, performs a safety check, runs it against the data, and saves it as a **Draft** rule.
-
-### 5. Governance & Rule Lifecycle
-Provides administrators with full lifecycle management (Draft → Active → Inactive → Deleted) of all business-authored and system rules. It displays version history, active statuses, and runs duplicate, overlap, and contradiction quality audits.
-
-### 6. Results Audit
-A detailed table of all master data anomalies detected during the latest run. It lists the rule, material number, routing group, operation, incorrect value, expected logic, and recommended correction. Reports are exportable as CSV or JSON.
+```
+bvc/
+├── backend/
+│   ├── main.py              # FastAPI app: all HTTP endpoints, run engine, admin console
+│   ├── datasource.py        # Swappable DuckDB / Databricks DataSource (Protocol)
+│   ├── admin.html           # Server-rendered admin/monitoring console (/admin)
+│   ├── requirements.txt     # Python dependencies
+│   ├── agents/
+│   │   ├── llm.py           # OpenRouter LLM client (OpenAI-compatible chat API)
+│   │   ├── spec_extractor.py# NL → structured rule spec (LLM or keyword fallback)
+│   │   ├── rule_compiler.py # Structured spec → safe templated SQL (catalog-validated)
+│   │   ├── rule_generator.py# Built-in system rules derived from the schema
+│   │   ├── rule_quality.py  # Duplicate / overlap / contradiction audits (SQLGlot)
+│   │   └── ask_agent.py     # Ask Anything NL Q&A over the data
+│   ├── tableinfos/          # Column → business-description metadata (schema catalog)
+│   └── tests/               # pytest suite
+├── frontend/
+│   ├── index.html
+│   └── src/
+│       ├── main.jsx         # React single-page app (all workspaces)
+│       └── styles.css
+├── data/                    # Sample SAP exports (CA03 routing, CS03 BOM)
+├── .env.example             # Configuration template
+├── package.json             # Root scripts: run backend + frontend together
+├── THIRD_PARTY_NOTICES.md
+└── validation.duckdb        # Local analytical DB (regenerated from data/*.xlsx on startup)
+```
 
 ---
 
 ## Technology Stack
 
-| Layer | Technology | Description |
-|-------|-----------|-------------|
-| **Backend** | FastAPI + Uvicorn | High-performance Python web framework |
-| **Data Engine** | DuckDB (Mock) / Databricks SQL | Local vector/SQL database or Cloud REST API |
-| **SQL Safety Gate** | SQLGlot | Strict AST parser to block DDL and mutation queries |
-| **LLM Gateway** | OpenRouter | Integrates `openai/gpt-oss-120b:free` or custom models |
-| **Frontend** | React + Vite | Fast, responsive Single-Page Application (SPA) |
-| **Styling** | Vanilla CSS | Custom, flat, high-contrast Sand/Ink/Flame theme |
+| Layer | Technology |
+|-------|-----------|
+| Backend API | FastAPI + Uvicorn (Python 3.9+) |
+| Data engine | DuckDB (mock) / Databricks SQL Warehouse (production) |
+| SQL safety gate | SQLGlot (AST parser, blocks DDL/DML mutation) |
+| LLM gateway | OpenRouter (OpenAI-compatible Chat Completions API) |
+| Frontend | React 19 + Vite |
+| Excel ingest | pandas + openpyxl |
+| Tests | pytest |
 
 ---
 
-## Swappable Data Source (Local-to-Cloud)
+## Configuration
 
-The application isolates all data access behind `backend/datasource.py`. You can switch between offline development and live cloud data via a single environment variable in your `.env` file:
-
-* **Mock Mode** (`DATA_SOURCE=mock`, default): Automatically loads the sample routing export `data/Michael_Ruhland_CA03.xlsx` (CA03) and BOM export `data/Michael_Ruhland_CS03.xlsx` (CS03) into an in-memory DuckDB instance on startup. No cloud connection is required.
-* **Databricks Mode** (`DATA_SOURCE=databricks`): Connects directly to a live Databricks SQL Warehouse using the official REST API. Requires `DATABRICKS_HOST`, `DATABRICKS_TOKEN`, and `DATABRICKS_WAREHOUSE_ID` in `.env`.
-
----
-
-## Security & Safety Gates
-
-* **Strict Read-Only Guard**: The backend parses all generated or user-typed SQL queries through **SQLGlot**. Any query containing write, modification, or structural keywords (`INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `CREATE`, `TRUNCATE`, `MERGE`) is blocked and rejected with an HTTP 400.
-* **Catalog Constraints**: Generated SQL can only reference tables and columns that exist in the live database schema catalog, preventing SQL injection and LLM hallucinations.
-* **Rate Limiting & Safeguards**: Business-authored rules are subject to per-IP rate limits and a total cap (`MAX_NL_RULES`) to protect server resources.
-
----
-
-## Local Development Setup
-
-### Quick Start (one command)
-From the project root, install both stacks and run backend + frontend together:
-
-```bash
-npm run install:all   # pip install backend deps + npm install frontend
-npm run dev           # runs backend (:8000) and frontend (:5173) concurrently
-```
-
-Or follow the manual steps below.
-
-### 1. Environment Configuration
-Copy the template and edit values as needed. All variables are optional — the defaults run fully offline and free:
+Copy the template and edit as needed. Every variable is optional — defaults run fully offline and
+free:
 
 ```bash
 cp .env.example .env
 ```
 
-The most relevant variables (see `.env.example` for the complete, commented list):
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `DATA_SOURCE` | `mock` | `mock` (local DuckDB) or `databricks` (cloud REST). |
+| `OPENROUTER_API_KEY` | _(empty)_ | OpenRouter key. Empty → deterministic keyword fallback. |
+| `OPENROUTER_MODEL` | `openai/gpt-oss-120b:free` | Model used for spec extraction / Ask Anything. |
+| `OPENROUTER_TIMEOUT` | `60` | Request timeout (seconds). |
+| `OPENROUTER_RETRIES` | `2` | Retries on 429 / 5xx / empty completion. |
+| `ASK_COLUMNS_PER_TABLE` | `60` | Columns per table sent to the model in Ask Anything. |
+| `APP_API_KEY` | _(empty)_ | Shared secret. When set, all state-changing endpoints require `X-API-Key`. |
+| `RULE_AUTO_ACTIVATE` | `false` | `true` → new rules go live without manual approval. |
+| `MAX_NL_RULES` | `200` | Ceiling on stored business rules. |
+| `RULE_RATE_LIMIT_PER_MIN` | `50` | Per-IP rule-creation rate limit. |
+| `DATABRICKS_HOST` / `DATABRICKS_WAREHOUSE_ID` / `DATABRICKS_TOKEN` | — | Required only in `databricks` mode. |
+| `DATABRICKS_CATALOG` / `DATABRICKS_SCHEMA` | `dev_gold` / `GX_P` | Databricks catalog/schema. |
 
-```text
-DATA_SOURCE=mock                   # 'mock' for local Excel, 'databricks' for cloud
-OPENROUTER_API_KEY=                # Optional: free key at openrouter.ai (falls back to keyword compiler)
-OPENROUTER_MODEL=openai/gpt-oss-120b:free
-OPENROUTER_TIMEOUT=60
-OPENROUTER_RETRIES=2               # Retries on 429 / 5xx / empty completion
-ASK_COLUMNS_PER_TABLE=60           # Columns per table sent to the model in Ask Anything
-APP_API_KEY=                       # Optional: shared secret for state-changing APIs
-RULE_AUTO_ACTIVATE=false           # Set true to bypass manual admin approval
-MAX_NL_RULES=200                   # Ceiling on stored business rules
-RULE_RATE_LIMIT_PER_MIN=50         # Per-IP rule-creation rate limit
+---
 
-# Databricks mode only:
-DATABRICKS_HOST=                   # https://your-workspace.cloud.databricks.com
-DATABRICKS_WAREHOUSE_ID=
-DATABRICKS_TOKEN=
-DATABRICKS_CATALOG=dev_gold
-DATABRICKS_SCHEMA=GX_P
-```
+## Setup & Running
 
-### 2. Backend Setup
-Ensure you have Python 3.9+ installed:
+### Prerequisites
+- Python 3.9+
+- Node.js 18+
+
+### Quick start (one command)
+
+From the project root:
 
 ```bash
-# Install dependencies
-python -m pip install -r backend/requirements.txt
+npm run install:all   # pip install backend deps + npm install frontend deps
+npm run dev           # runs backend (:8000) and frontend (:5173) concurrently
+```
 
-# Start backend server (runs at http://127.0.0.1:8000)
+Then open `http://127.0.0.1:5173` (app) and `http://127.0.0.1:8000/admin` (monitoring console).
+
+### Manual setup
+
+**Backend** (`http://127.0.0.1:8000`):
+
+```bash
+python -m pip install -r backend/requirements.txt
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-### 3. Frontend Setup
-Ensure you have Node.js installed:
+On startup the backend loads `data/Michael_Ruhland_CA03.xlsx` (routing) and
+`data/Michael_Ruhland_CS03.xlsx` (BOM) into DuckDB.
+
+**Frontend** (`http://127.0.0.1:5173`):
 
 ```bash
-# Navigate to frontend and install dependencies
 cd frontend
 npm install
-
-# Start Vite dev server (runs at http://127.0.0.1:5173)
 npm run dev
 ```
 
-### 4. Running Tests
-To run the backend test suite:
+### Tests
+
 ```bash
 cd backend
 pytest tests/
@@ -165,18 +183,85 @@ pytest tests/
 
 ---
 
-## 3-Minute Demonstration Script
+## API Reference
 
-1. **Upload Data**: Click the **Upload** icon in the topbar to load CA03/CS03 Excel files (the sample `Michael_Ruhland_CA03.xlsx` / `Michael_Ruhland_CS03.xlsx` ship in `data/` and load automatically on startup).
-2. **Explore Schema**: Go to **Schema Explorer** to show how cryptic SAP fields (e.g. `PLPO_ANZMA`) are mapped to clean business terms.
-3. **Run Suite**: Click the primary **Run All** button in the topbar, which redirects to **Results** showing all detected data quality issues.
-4. **Natural Language Query**: Open **Ask Anything** and type *"List materials whose BOM components have negative quantity"* to see exact, structured data responses.
-5. **Create a Rule**: Go to **Create Rule**, type *"Flag BOM components where the component quantity is zero or missing"*, click **Generate Rule**, inspect the SQL and data preview, and click **Approve & Activate**.
-6. **Rule Governance**: Navigate to **Governance** to show the newly activated rule in the rule history and review its quality warning audits.
-7. **Monitor Logs**: Open **`http://localhost:8000/admin`** in a separate browser tab to show real-time system logs, compilation events, and execution run history.
+All state-changing endpoints require an `X-API-Key` header when `APP_API_KEY` is set.
+
+### Data & schema
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/health` | Liveness check. |
+| `GET` | `/schema` | Parsed schema (columns → business descriptions). |
+| `GET` | `/catalog` | Live table/column catalog used to validate generated SQL. |
+| `POST` | `/upload` | Upload routing/BOM Excel files. _(auth)_ |
+| `POST` | `/demo-reset` | Reload bundled sample data. _(auth)_ |
+
+### Rules & governance
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/rules` | List all rules. |
+| `GET` | `/suggested-rules` | Built-in starter rule templates. |
+| `POST` | `/generate-rule-from-text` | NL → spec → SQL → Draft rule. _(auth, rate-limited)_ |
+| `POST` | `/rules/{id}/activate` | Activate a draft rule. _(auth)_ |
+| `POST` | `/rules/{id}/deactivate` | Deactivate a rule. _(auth)_ |
+| `DELETE` | `/rules/{id}` | Soft-delete a rule. _(auth)_ |
+| `GET` | `/governance` | Rule lifecycle history + quality audits. |
+
+### Execution & reporting
+| Method | Path | Description |
+|--------|------|-------------|
+| `POST` | `/run-rule/{id}` | Run a single rule. _(auth)_ |
+| `POST` | `/run-all` | Run the full validation suite. _(auth)_ |
+| `GET` | `/status/{job_id}` | Poll an async run. |
+| `GET` | `/report` | Latest validation results. |
+| `GET` | `/report/export` | Export results as CSV / JSON. |
+| `POST` | `/simulate-scheduled-run` | Trigger a simulated scheduled run. _(auth)_ |
+
+### Ask Anything & LLM
+| Method | Path | Description |
+|--------|------|-------------|
+| `POST` | `/ask` | NL question → grounded SELECT → answer. |
+| `POST` | `/ask/stream` | Streaming variant of `/ask`. |
+| `GET` | `/llm-status` | OpenRouter connection + active model. |
+| `POST` | `/llm/model` | Switch the active model. _(auth)_ |
+
+### Admin console
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/admin` | Real-time monitoring dashboard (HTML). |
+| `GET` | `/api/admin/stats` | Run history, rule counters, recent logs. |
+| `GET` | `/api/admin/stream` | Server-Sent Events log stream. |
+
+---
+
+## Workspaces
+
+- **Validation Dashboard** — health overview: active rules, detected issues, critical alerts,
+  last-run timestamp.
+- **Schema Explorer** — maps cryptic SAP column names (`[Description]_[Table]_[Field]`, e.g.
+  `Number_of_employees_PLPO_ANZMA`) to business descriptions, source tables, and functional areas.
+- **Ask Anything** — plain-English Q&A; compiles to a grounded SELECT and returns exact values.
+- **Create Rule** — NL-to-SQL compiler; saves a catalog-validated, read-only Draft rule.
+- **Governance** — full rule lifecycle (Draft → Active → Inactive → Deleted) with duplicate,
+  overlap, and contradiction audits.
+- **Results** — table of detected anomalies (rule, material, routing group, operation, bad value,
+  expected logic, recommended fix), exportable as CSV/JSON.
+
+---
+
+## Security & Safety Gates
+
+- **SELECT-only guard** — all SQL is parsed with SQLGlot; any statement containing `INSERT`,
+  `UPDATE`, `DELETE`, `DROP`, `ALTER`, `CREATE`, `TRUNCATE`, or `MERGE` is rejected with HTTP 400.
+- **Catalog constraints** — generated SQL may only reference catalog-known tables/columns.
+- **No SAP write path** — the application is strictly read-only against all data sources.
+- **Auth & rate limiting** — optional `APP_API_KEY` gates state-changing endpoints; rule creation
+  is per-IP rate-limited and capped by `MAX_NL_RULES`.
 
 ---
 
 ## License & Attribution
 
-No open-source license has been assigned yet — treat this repository as **proprietary / internal MVP** unless a `LICENSE` file is added. Third-party dependency licenses are listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+No open-source license has been assigned — treat this repository as **proprietary / internal MVP**
+unless a `LICENSE` file is added. Third-party dependency licenses are listed in
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
