@@ -79,7 +79,7 @@ A detailed table of all master data anomalies detected during the latest run. It
 
 The application isolates all data access behind `backend/datasource.py`. You can switch between offline development and live cloud data via a single environment variable in your `.env` file:
 
-* **Mock Mode** (`DATA_SOURCE=mock`, default): Automatically loads `data/routing.xlsx` (CA03) and `data/bom.xlsx` (CS03) into an in-memory DuckDB instance on startup. No cloud connection is required.
+* **Mock Mode** (`DATA_SOURCE=mock`, default): Automatically loads the sample routing export `data/Michael_Ruhland_CA03.xlsx` (CA03) and BOM export `data/Michael_Ruhland_CS03.xlsx` (CS03) into an in-memory DuckDB instance on startup. No cloud connection is required.
 * **Databricks Mode** (`DATA_SOURCE=databricks`): Connects directly to a live Databricks SQL Warehouse using the official REST API. Requires `DATABRICKS_HOST`, `DATABRICKS_TOKEN`, and `DATABRICKS_WAREHOUSE_ID` in `.env`.
 
 ---
@@ -94,16 +94,43 @@ The application isolates all data access behind `backend/datasource.py`. You can
 
 ## Local Development Setup
 
+### Quick Start (one command)
+From the project root, install both stacks and run backend + frontend together:
+
+```bash
+npm run install:all   # pip install backend deps + npm install frontend
+npm run dev           # runs backend (:8000) and frontend (:5173) concurrently
+```
+
+Or follow the manual steps below.
+
 ### 1. Environment Configuration
-Create a `.env` file in the root directory of the project:
+Copy the template and edit values as needed. All variables are optional — the defaults run fully offline and free:
+
+```bash
+cp .env.example .env
+```
+
+The most relevant variables (see `.env.example` for the complete, commented list):
 
 ```text
-OPENROUTER_API_KEY=sk-or-...       # Required: Get a free key at openrouter.ai
+DATA_SOURCE=mock                   # 'mock' for local Excel, 'databricks' for cloud
+OPENROUTER_API_KEY=                # Optional: free key at openrouter.ai (falls back to keyword compiler)
 OPENROUTER_MODEL=openai/gpt-oss-120b:free
 OPENROUTER_TIMEOUT=60
-DATA_SOURCE=mock                   # 'mock' for local Excel, 'databricks' for cloud
-APP_API_KEY=                       # Optional: Secret key to secure state-changing APIs
+OPENROUTER_RETRIES=2               # Retries on 429 / 5xx / empty completion
+ASK_COLUMNS_PER_TABLE=60           # Columns per table sent to the model in Ask Anything
+APP_API_KEY=                       # Optional: shared secret for state-changing APIs
 RULE_AUTO_ACTIVATE=false           # Set true to bypass manual admin approval
+MAX_NL_RULES=200                   # Ceiling on stored business rules
+RULE_RATE_LIMIT_PER_MIN=50         # Per-IP rule-creation rate limit
+
+# Databricks mode only:
+DATABRICKS_HOST=                   # https://your-workspace.cloud.databricks.com
+DATABRICKS_WAREHOUSE_ID=
+DATABRICKS_TOKEN=
+DATABRICKS_CATALOG=dev_gold
+DATABRICKS_SCHEMA=GX_P
 ```
 
 ### 2. Backend Setup
@@ -140,10 +167,16 @@ pytest tests/
 
 ## 3-Minute Demonstration Script
 
-1. **Upload Data**: Click the **Upload** icon in the topbar to load CA03/CS03 Excel files.
+1. **Upload Data**: Click the **Upload** icon in the topbar to load CA03/CS03 Excel files (the sample `Michael_Ruhland_CA03.xlsx` / `Michael_Ruhland_CS03.xlsx` ship in `data/` and load automatically on startup).
 2. **Explore Schema**: Go to **Schema Explorer** to show how cryptic SAP fields (e.g. `PLPO_ANZMA`) are mapped to clean business terms.
 3. **Run Suite**: Click the primary **Run All** button in the topbar, which redirects to **Results** showing all detected data quality issues.
 4. **Natural Language Query**: Open **Ask Anything** and type *"List materials whose BOM components have negative quantity"* to see exact, structured data responses.
 5. **Create a Rule**: Go to **Create Rule**, type *"Flag BOM components where the component quantity is zero or missing"*, click **Generate Rule**, inspect the SQL and data preview, and click **Approve & Activate**.
 6. **Rule Governance**: Navigate to **Governance** to show the newly activated rule in the rule history and review its quality warning audits.
 7. **Monitor Logs**: Open **`http://localhost:8000/admin`** in a separate browser tab to show real-time system logs, compilation events, and execution run history.
+
+---
+
+## License & Attribution
+
+No open-source license has been assigned yet — treat this repository as **proprietary / internal MVP** unless a `LICENSE` file is added. Third-party dependency licenses are listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
