@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { AlertTriangle, Bot, Check, Copy, Database, Download, FileJson, FileUp, History, ListChecks, MessageSquare, Mic, MicOff, Play, Power, PlusCircle, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Timer, Trash2, User, UserCheck, Sidebar, Plus, Inbox, Shapes, Briefcase, Code, Palette, Settings } from "lucide-react";
+import { AlertTriangle, Bot, Check, Copy, Database, Download, FileJson, FileUp, History, ListChecks, Menu, MessageSquare, Mic, MicOff, Play, Power, PlusCircle, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Timer, Trash2, User, UserCheck, Sidebar, Plus, Inbox, Shapes, Briefcase, Code, Palette } from "lucide-react";
 import "./styles.css";
 
 const API = "http://127.0.0.1:8000";
@@ -235,7 +235,30 @@ function App() {
   const [rules, setRules] = useState([]);
   const [governance, setGovernance] = useState({ rules: [], quality: { warnings: [] } });
   const [report, setReport] = useState(null);
-  const [error, setError] = useState("");
+  const [toasts, setToasts] = useState([]);
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem("appTheme") || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    } catch {
+      return 'light';
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      localStorage.setItem('appTheme', theme);
+    } catch {}
+  }, [theme]);
+
+  const addToast = (msg, type = "info") => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev, { id, msg, type }]);
+    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 5000);
+  };
+  const setError = (msg) => {
+    if (msg) addToast(msg, "error");
+  };
   const [busy, setBusy] = useState(false);
   const [uploadResult, setUploadResult] = useState(null);
 
@@ -265,12 +288,31 @@ function App() {
     setBusy(true);
     setError("");
     try {
-      setReport(await api("/run-all", { method: "POST" }));
-      await load();
-      setTab("results");
+      const res = await api("/run-all", { method: "POST" });
+      const jobId = res.job_id;
+      
+      const poll = async () => {
+        try {
+          const statusRes = await api(`/status/${jobId}`);
+          if (statusRes.status === "completed") {
+            setReport(statusRes.report);
+            await load();
+            setTab("results");
+            setBusy(false);
+          } else if (statusRes.status === "failed") {
+            setError(statusRes.error || "Job failed");
+            setBusy(false);
+          } else {
+            setTimeout(poll, 1000);
+          }
+        } catch (pollErr) {
+          setError(pollErr.message);
+          setBusy(false);
+        }
+      };
+      setTimeout(poll, 1000);
     } catch (e) {
       setError(e.message);
-    } finally {
       setBusy(false);
     }
   };
@@ -304,8 +346,7 @@ function App() {
     }
   };
 
-  const upload = async (event) => {
-    const files = Array.from(event.target.files || []);
+  const uploadFiles = async (files) => {
     if (!files.length) return;
     const fileNames = files.map((f) => `${f.name} (${(f.size / 1024).toFixed(0)} KB)`).join(", ");
     const form = new FormData();
@@ -317,14 +358,37 @@ function App() {
     setError("");
     setUploadResult({ uploading: true, fileNames });
     try {
-      const result = await api("/upload", { method: "POST", body: form });
-      setUploadResult({ success: true, fileNames, routing_rows: result?.routing_rows ?? 0, bom_rows: result?.bom_rows ?? 0 });
+      const result = await api("/upload", { method: "POST", body: form, raw: true });
+      setUploadResult({ success: true, ...result });
       await load();
+      setTab("dashboard");
     } catch (e) {
-      setError(e.message);
-      setUploadResult({ error: e.message });
+      setError("Upload failed: " + e.message);
+      setUploadResult(null);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const upload = (event) => uploadFiles(Array.from(event.target.files || []));
+
+  const [dragActive, setDragActive] = useState(false);
+  const handleDrag = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === "dragenter" || e.type === "dragover") setDragActive(true);
+  };
+  const handleDragLeave = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+  };
+  const handleDrop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      uploadFiles(Array.from(e.dataTransfer.files));
     }
   };
 
@@ -332,7 +396,13 @@ function App() {
   const issues = report?.issues || [];
 
   return (
-    <div className={`app-container ${sidebarExpanded ? "sidebar-expanded" : ""}`}>
+    <div className="app-container" onDragEnter={handleDrag} onDragOver={handleDrag}>
+      {dragActive && (
+        <div className="drag-overlay" onDragLeave={handleDragLeave} onDrop={handleDrop}>
+          <FileUp size={48} />
+          <h2>Drop SAP Excel files here</h2>
+        </div>
+      )}
       <aside className={`sidebar ${sidebarExpanded ? "expanded" : ""}`}>
         <div className="sidebar-top">
           <button 
@@ -430,18 +500,6 @@ function App() {
               {sidebarExpanded && <span className="nav-label">Results</span>}
               {!sidebarExpanded && <span className="sidebar-tooltip">Results</span>}
             </button>
-
-            <button 
-              className={`nav-item ${tab === "settings" ? "active" : ""}`} 
-              onClick={() => setTab("settings")} 
-              title={sidebarExpanded ? "" : "Settings"}
-            >
-              <div className="nav-icon-wrapper">
-                <Settings size={20} />
-              </div>
-              {sidebarExpanded && <span className="nav-label">Settings</span>}
-              {!sidebarExpanded && <span className="sidebar-tooltip">Settings</span>}
-            </button>
           </div>
         </nav>
       </aside>
@@ -450,7 +508,12 @@ function App() {
         <header className="topbar">
           <div className="topbar-container">
             <div>
-              <h1>Routing Guard</h1>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                <button className="hamburger-btn" onClick={toggleSidebar}>
+                  <Menu size={20} />
+                </button>
+                <h1>Routing Guard</h1>
+              </div>
               <p className="topbar-sub">
                 {tab === "dashboard" && "Overview of your validation health"}
                 {tab === "schema" && "Explore SAP table structure and field mappings"}
@@ -481,7 +544,15 @@ function App() {
           </div>
         </header>
 
-        {error && <div className="error">{error}</div>}
+        <div className="toast-container">
+          {toasts.map(t => (
+            <div key={t.id} className={`toast toast-${t.type}`}>
+              {t.type === "error" ? <AlertTriangle size={16} /> : <Check size={16} />}
+              <span>{t.msg}</span>
+              <button type="button" className="toast-close" onClick={() => setToasts(prev => prev.filter(x => x.id !== t.id))}>×</button>
+            </div>
+          ))}
+        </div>
         {uploadResult?.uploading && (
           <div className="uploadBanner uploadBannerInfo">
             <RefreshCw size={15} className="spinIcon" />
@@ -505,8 +576,7 @@ function App() {
           {/* AskAnything stays mounted so chat history survives tab switches. Hidden via CSS when inactive. */}
           <div style={{ display: tab === "ask" ? "contents" : "none" }}><div className="tab-fade-in-chat"><AskAnything /></div></div>
           {tab === "governance" && <div className="tab-fade-in"><Governance governance={governance} onChange={load} /></div>}
-          {tab === "results" && <div className="tab-fade-in"><Results issues={issues} /></div>}
-          {tab === "settings" && <div className="tab-fade-in"><SettingsTab /></div>}
+          {tab === "results" && <div className="tab-fade-in"><Results issues={issues} runAll={runAll} busy={busy} /></div>}
         </div>
       </div>
     </div>
@@ -1211,8 +1281,13 @@ function AskAnything() {
           messages.map((message) => <ChatMessage key={message.id} message={message} />)
         )}
       </div>
-
       <div className="askComposer">
+        {listening && (
+          <div className="listeningOverlay">
+            <span className="pulseCircle"></span>
+            Listening... speak now
+          </div>
+        )}
         <textarea
           ref={inputRef}
           value={question}
@@ -1438,7 +1513,7 @@ function Rules({ rules }) {
   );
 }
 
-function Results({ issues }) {
+function Results({ issues, runAll, busy }) {
   const exportCsv = async () => {
     try {
       const res = await fetch(`${API}/report/export`, { headers: authHeaders() });
@@ -1504,7 +1579,12 @@ function Results({ issues }) {
             ))}
             {!issues.length && (
               <tr>
-                <td colSpan="13" className="empty">No issues loaded. Run validations.</td>
+                <td colSpan="13" className="empty" style={{ padding: "40px" }}>
+                  <p style={{ marginBottom: "16px", color: "var(--text-muted)", fontSize: "15px" }}>No issues loaded. Run validations to start.</p>
+                  <button className="primary" onClick={runAll} disabled={busy} style={{ margin: "0 auto" }}>
+                    <Play size={16} /> Run Validations
+                  </button>
+                </td>
               </tr>
             )}
           </tbody>
@@ -1514,51 +1594,6 @@ function Results({ issues }) {
   );
 }
 
-function SettingsTab() {
-  const [apiKey, setApiKey] = useState(() => {
-    try {
-      return localStorage.getItem("appApiKey") || "";
-    } catch {
-      return "";
-    }
-  });
-  const [saved, setSaved] = useState(false);
-
-  const save = (e) => {
-    e.preventDefault();
-    try {
-      localStorage.setItem("appApiKey", apiKey.trim());
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2000);
-    } catch (err) {
-      alert("Failed to save API key: " + err.message);
-    }
-  };
-
-  return (
-    <section className="panel" style={{ maxWidth: 600 }}>
-      <div className="createPanelHeader" style={{ marginBottom: 20 }}>
-        <h2>API settings</h2>
-        <p className="createPanelSub">Configure backend authorization and connection secrets.</p>
-      </div>
-      <form onSubmit={save} className="createFormSection">
-        <label className="fieldLabel" htmlFor="apiKeyInput" style={{ display: "block", marginBottom: 8 }}>X-API-Key / APP_API_KEY</label>
-        <input
-          id="apiKeyInput"
-          type="password"
-          value={apiKey}
-          placeholder="Enter API key (leave blank if backend does not require one)"
-          onChange={(e) => setApiKey(e.target.value)}
-          style={{ width: "100%", padding: "10px", borderRadius: "6px", border: "1px solid #ddd", background: "#fafaf8", color: "#1a1a1a", marginBottom: 15 }}
-        />
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <button type="submit" className="primary">Save Key</button>
-          {saved && <span style={{ color: "#e8491d", fontSize: "14px", display: "flex", alignItems: "center", gap: 4 }}><Check size={14} /> Saved to browser storage</span>}
-        </div>
-      </form>
-    </section>
-  );
-}
 
 class ErrorBoundary extends React.Component {
   constructor(props) {

@@ -26,7 +26,8 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=True)
 from time import monotonic
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
+import uuid
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
@@ -84,6 +85,7 @@ MAX_NL_RULES = int(os.environ.get("MAX_NL_RULES", "200"))
 RULE_RATE_LIMIT_PER_MIN = int(os.environ.get("RULE_RATE_LIMIT_PER_MIN", "20"))
 _RATE_LIMIT_LOCK = Lock()
 _RATE_BUCKET: dict[str, list[float]] = {}
+_RUN_JOBS: dict[str, dict[str, Any]] = {}
 
 
 def require_auth(x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> None:
@@ -1350,7 +1352,10 @@ def validate_query(sql: str, limit: int = 200) -> str:
 
 
 def load_excel(path: Path, table: str) -> dict[str, Any]:
-    df = pd.read_excel(path, sheet_name=0)
+    try:
+        df = pd.read_excel(path, sheet_name=0)
+    except Exception as exc:
+        raise ValueError(f"Failed to read Excel file for {table}: {exc}")
     df.columns = [normalize_col(c) for c in df.columns]
     with con() as db:
         db.execute(f"DROP TABLE IF EXISTS {table}")
@@ -1489,10 +1494,14 @@ async def upload(routing: UploadFile | None = File(None), bom: UploadFile | None
             continue
         suffix = Path(upload_file.filename or "").suffix.lower()
         if suffix not in {".xlsx", ".xls"}:
-            raise HTTPException(status_code=400, detail=f"{table} must be Excel")
+            raise HTTPException(status_code=400, detail=f"{table} must be an Excel file (.xlsx, .xls)")
         dest = DATA_DIR / f"{table}{suffix}"
         dest.write_bytes(await upload_file.read())
-        loaded.append(load_excel(dest, table))
+        try:
+            loaded.append(load_excel(dest, table))
+        except ValueError as exc:
+            dest.unlink(missing_ok=True)
+            raise HTTPException(status_code=400, detail=str(exc))
     if not loaded:
         for path, table in [(DATA_DIR / "Michael_Ruhland_CA03.xlsx", "routing"), (DATA_DIR / "Michael_Ruhland_CS03.xlsx", "bom")]:
             if path.exists():
@@ -1611,7 +1620,11 @@ def generate_rule_from_text_endpoint(request: NaturalLanguageRuleRequest) -> dic
             detail=f"Rule limit reached ({MAX_NL_RULES}). Delete unused rules before creating new ones.",
         )
 
-    validate_sql(rule.sql, rule.table, rule.columns)
+    try:
+        validate_sql(rule.sql, rule.table, rule.columns)
+    except HTTPException as exc:
+        exc.detail = {"message": str(exc.detail), "generated_sql": rule.sql} if isinstance(exc.detail, str) else exc.detail
+        raise exc
     quality = check_rules([rule.model_dump()], all_known_columns())
     blocking = [
         warning
@@ -1619,7 +1632,7 @@ def generate_rule_from_text_endpoint(request: NaturalLanguageRuleRequest) -> dic
         if warning["type"] in {"missing_source_fields", "missing_business_explanation", "invalid_sql", "unknown_columns", "weak_filter"}
     ]
     if blocking:
-        raise HTTPException(status_code=400, detail={"message": "Generated rule failed quality checks.", "quality_warnings": blocking})
+        raise HTTPException(status_code=400, detail={"message": "Generated rule failed quality checks.", "quality_warnings": blocking, "generated_sql": rule.sql})
 
     # Reject a rule that duplicates an existing one's SQL (#4).
     duplicate = _find_duplicate_rule(rule)
@@ -1886,8 +1899,7 @@ def run_one(rule_id: str) -> dict[str, Any]:
     return run_rule(rule)
 
 
-@app.post("/run-all", dependencies=[Depends(require_auth)])
-def run_all() -> dict[str, Any]:
+def _run_all_sync() -> dict[str, Any]:
     global last_report, _run_history
     ensure_data_loaded()
     sync_governance()
@@ -1912,6 +1924,26 @@ def run_all() -> dict[str, Any]:
         critical=last_report["summary"]["critical"],
     )
     return last_report
+
+def _do_run_all(job_id: str):
+    try:
+        report = _run_all_sync()
+        _RUN_JOBS[job_id] = {"status": "completed", "report": report}
+    except Exception as exc:
+        _RUN_JOBS[job_id] = {"status": "failed", "error": str(exc)}
+
+@app.post("/run-all", dependencies=[Depends(require_auth)])
+def run_all(background_tasks: BackgroundTasks) -> dict[str, Any]:
+    job_id = str(uuid.uuid4())
+    _RUN_JOBS[job_id] = {"status": "running"}
+    background_tasks.add_task(_do_run_all, job_id)
+    return {"job_id": job_id, "status": "running"}
+
+@app.get("/status/{job_id}")
+def run_status(job_id: str) -> dict[str, Any]:
+    if job_id not in _RUN_JOBS:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return _RUN_JOBS[job_id]
 
 
 @app.get("/governance")
@@ -1944,7 +1976,7 @@ def governance() -> dict[str, Any]:
 
 @app.post("/simulate-scheduled-run", dependencies=[Depends(require_auth)])
 def simulate_scheduled_run() -> dict[str, Any]:
-    report_data = run_all()
+    report_data = _run_all_sync()
     return {
         "scheduled_time": "Monday 08:00",
         "total_rules_executed": len([r for r in get_all_rules() if r.active]),
@@ -1956,10 +1988,15 @@ def simulate_scheduled_run() -> dict[str, Any]:
 
 
 @app.get("/report")
-def report() -> dict[str, Any]:
+def report(skip: int = 0, limit: int = 100) -> dict[str, Any]:
     if REPORT_PATH.exists():
-        return json.loads(REPORT_PATH.read_text(encoding="utf-8"))
-    return last_report
+        data = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
+    else:
+        data = last_report
+    issues = data.get("issues", [])
+    data["issues"] = issues[skip : skip + limit]
+    data["pagination"] = {"skip": skip, "limit": limit, "total": len(issues)}
+    return data
 
 
 @app.get("/admin", response_class=HTMLResponse)

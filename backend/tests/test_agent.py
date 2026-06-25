@@ -108,13 +108,27 @@ def test_governance_endpoint_works(client):
     assert "quality" in payload
 
 
+import time
+
 def test_run_all_returns_report(client):
     response = client.post("/run-all")
     assert response.status_code == 200
     payload = response.json()
-    assert payload["summary"]["total"] >= 0
-    assert "issues" in payload
-
+    assert "job_id" in payload
+    assert payload["status"] == "running"
+    
+    job_id = payload["job_id"]
+    for _ in range(50):
+        res = client.get(f"/status/{job_id}")
+        assert res.status_code == 200
+        job_payload = res.json()
+        if job_payload["status"] == "completed":
+            assert job_payload["report"]["summary"]["total"] >= 0
+            assert "issues" in job_payload["report"]
+            break
+        time.sleep(0.1)
+    else:
+        assert False, "Job did not complete in time"
 
 def test_simulated_scheduled_run(client):
     response = client.post("/simulate-scheduled-run")
@@ -179,11 +193,23 @@ def test_natural_language_rule_appears_in_run_all_after_activation(client):
         "/generate-rule-from-text",
         json={"rule_text": "Find routing operations where final inspection has zero employees or zero time"},
     ).json()
-    # Draft does not run until approved.
-    assert created["rule_id"] not in client.post("/run-all").json()["groups"]
+    
+    job_id = client.post("/run-all").json()["job_id"]
+    while True:
+        res = client.get(f"/status/{job_id}").json()
+        if res["status"] == "completed":
+            assert created["rule_id"] not in res["report"]["groups"]
+            break
+        time.sleep(0.1)
     activated = client.post(f"/rules/{created['rule_id']}/activate")
     assert activated.status_code == 200
-    report = client.post("/run-all").json()
+    job_id2 = client.post("/run-all").json()["job_id"]
+    while True:
+        res2 = client.get(f"/status/{job_id2}").json()
+        if res2["status"] == "completed":
+            report = res2["report"]
+            break
+        time.sleep(0.1)
     assert created["rule_id"] in report["groups"]
 
 
@@ -242,10 +268,14 @@ def test_run_all_after_demo_reset(client):
         json={"rule_text": "Find routing operations where final inspection has zero employees or zero time"},
     )
     client.post("/demo-reset")
-    response = client.post("/run-all")
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["summary"]["total"] >= 0
+    job_id = client.post("/run-all").json()["job_id"]
+    while True:
+        res = client.get(f"/status/{job_id}").json()
+        if res["status"] == "completed":
+            assert res["report"]["summary"]["total"] >= 0
+            payload = res["report"]
+            break
+        time.sleep(0.1)
     assert not [rule_id for rule_id in payload["groups"] if rule_id.startswith("NL_")]
 
 
@@ -563,9 +593,23 @@ def test_duplicate_sql_from_different_text_is_rejected(client):
 def test_activate_then_deactivate_rule(client):
     rid = _create(client, "Find BOM component quantity that is negative").json()["rule_id"]
     assert client.post(f"/rules/{rid}/activate").json()["status"] == "active"
-    assert client.post("/run-all").json()["groups"].get(rid) is not None
+    
+    job_id = client.post("/run-all").json()["job_id"]
+    while True:
+        res = client.get(f"/status/{job_id}").json()
+        if res["status"] == "completed":
+            assert res["report"]["groups"].get(rid) is not None
+            break
+        time.sleep(0.1)
     assert client.post(f"/rules/{rid}/deactivate").json()["status"] == "inactive"
-    assert rid not in client.post("/run-all").json()["groups"]
+    job_id2 = client.post("/run-all").json()["job_id"]
+    while True:
+        res2 = client.get(f"/status/{job_id2}").json()
+        if res2["status"] == "completed":
+            report2 = res2["report"]
+            break
+        time.sleep(0.1)
+    assert rid not in report2["groups"]
 
 
 def test_delete_rule(client):
