@@ -237,20 +237,6 @@ function App() {
   const [governance, setGovernance] = useState({ rules: [], quality: { warnings: [] } });
   const [report, setReport] = useState(null);
   const [toasts, setToasts] = useState([]);
-  const [theme, setTheme] = useState(() => {
-    try {
-      return localStorage.getItem("appTheme") || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-    } catch {
-      return 'light';
-    }
-  });
-
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    try {
-      localStorage.setItem('appTheme', theme);
-    } catch {}
-  }, [theme]);
 
   const addToast = (msg, type = "info") => {
     const id = Date.now() + Math.random();
@@ -262,6 +248,7 @@ function App() {
   };
   const [busy, setBusy] = useState(false);
   const [uploadResult, setUploadResult] = useState(null);
+  const [initialLoading, setInitialLoading] = useState(true);
 
   const load = async () => {
     setError("");
@@ -282,7 +269,12 @@ function App() {
   };
 
   useEffect(() => {
-    load();
+    const timeout = setTimeout(() => setInitialLoading(false), 6000);
+    load().finally(() => {
+      clearTimeout(timeout);
+      setInitialLoading(false);
+    });
+    return () => clearTimeout(timeout);
   }, []);
 
   const runAll = async () => {
@@ -395,6 +387,21 @@ function App() {
 
   const summary = report?.summary || {};
   const issues = report?.issues || [];
+
+  if (initialLoading) {
+    return (
+      <div className="loading-screen">
+        <div className="loading-grid" />
+        <div className="loading-content">
+          <h1 className="loading-title">Routing Guard</h1>
+          <p className="loading-sub">Validating SAP master data…</p>
+          <div className="loading-bar-track">
+            <div className="loading-bar-fill" />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="app-container" onDragEnter={handleDrag} onDragOver={handleDrag}>

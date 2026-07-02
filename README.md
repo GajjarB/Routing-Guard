@@ -18,24 +18,51 @@ The system is built around three guarantees:
 
 ## Architecture
 
+Same shape as the seminar paper's solution diagram (`docs/architecture.png`, reproduced below):
+UI surface -> User Interface API -> Query Engine -> governed access to data sources -> LLM, with
+the answer flowing back up to the user. The ASCII block below maps each paper box to the actual
+module that implements it in this repo.
+
 ```
-                     ┌──────────────────────────────────────────────┐
-  React SPA  ──────> │  FastAPI (backend/main.py)                   │
- (frontend/) HTTP    │                                              │
-                     │   ┌────────────┐   ┌──────────────────────┐  │
-                     │   │ Agents     │   │ SQL Safety Gate      │  │
-                     │   │ (NL → spec │──>│ (SQLGlot SELECT-only)│  │
-                     │   │  → SQL)    │   └─────────┬────────────┘  │
-                     │   └────────────┘             │               │
-                     │                              ▼               │
-                     │                  ┌────────────────────────┐  │
-                     │                  │ DataSource (Protocol)  │  │
-                     │                  └───────┬────────┬───────┘  │
-                     └──────────────────────────┼────────┼──────────┘
-                                                ▼        ▼
-                                     DuckDB (mock)   Databricks REST
-                                     data/*.xlsx     (DATA_SOURCE=databricks)
+   webapp (built)          ┌───────────────────────────────────────────────────┐
+   chat (planned)  ──────> │ User Interface API  =  FastAPI (backend/main.py)   │
+   excel plugin (planned)  │                                                     │
+                           │   Query Engine  =  agents/                          │
+                           │   ┌────────────────┐   ┌──────────────────────┐    │
+                           │   │ spec_extractor /│──>│ SQL Safety Gate      │    │
+                           │   │ ask_agent       │   │ (SQLGlot SELECT-only)│    │
+                           │   │ (NL -> spec/SQL)│   └─────────┬────────────┘    │
+                           │   └────────────────┘             │                 │
+                           │        "RAG" = catalog grounding  ▼                 │
+                           │        ("MCP" = access control,  ┌────────────────┐ │
+                           │         Phase 3, not built) ---> │ DataSource     │ │
+                           │                                  │ (Protocol)     │ │
+                           │                                  └───┬────────┬───┘ │
+                           └──────────────────────────────────────┼────────┼─────┘
+                                                                  ▼        ▼
+                                                       DuckDB (mock)   Databricks REST
+                                                       data/*.xlsx     (DATA_SOURCE=databricks)
+                                                            │                │
+                                                            └───────┬────────┘
+                                                                    ▼
+                                                          OpenRouter LLM (agents/llm.py)
+                                                          -> plain-English answer -> user
 ```
+
+**Paper vs. repo, so the diagrams read as the same system:**
+
+| Paper box (`docs/architecture.png`) | This repo |
+|---|---|
+| `webapp` | React SPA, `frontend/` - built |
+| `chat`, `excel plugin` | Not built - see [Roadmap](#roadmap) |
+| `User Interface API` | FastAPI, `backend/main.py` |
+| `Query Engine` | `backend/agents/` (spec_extractor, rule_compiler, ask_agent) |
+| `MCP or RAG + access control` | RAG half = catalog grounding (`/catalog`, `rule_compiler.py`). MCP/access-control half = Phase 3, not built. |
+| `DataBricks`, `Files` | `DataSource` Protocol -> DuckDB mock (`data/*.xlsx`) or live Databricks REST |
+| `MySQL`, `Data Catalog (metadata)` | Not separate services here - schema/business-description metadata lives in `backend/tableinfos/` and is served via `/catalog`, not a standalone MySQL store |
+| `LLM` | OpenRouter, `backend/agents/llm.py` |
+
+![Solution architecture from the seminar paper](docs/architecture.png)
 
 ### How it works
 
@@ -62,6 +89,53 @@ shaped like the Databricks SQL Statement Execution REST API:
 |----------------|------|-------|
 | `DuckDBDataSource` | `DATA_SOURCE=mock` (default) | Loads `data/*.xlsx` into a local DuckDB file. Fully offline. |
 | `DatabricksRestDataSource` | `DATA_SOURCE=databricks` | Calls the real Databricks REST API over httpx. |
+
+---
+
+## Screenshots
+
+Captured live against `npm run dev` with the bundled sample data.
+
+**Validation Dashboard** - 25 built-in + 8 NL rules, 26 issues (7 critical / 19 warning), "Challenge fit" summary cards.
+![Dashboard](docs/screenshots/dashboard.png)
+
+**Ask Anything** - model picker, suggested questions, free-text input with CSV/JSON export.
+![Ask Anything](docs/screenshots/ask-anything.png)
+
+**Admin console** (`/admin`) - live run history, rule counters, and log stream over SSE.
+![Admin console](docs/screenshots/admin.png)
+
+---
+
+## Roadmap
+
+This repo is **Phase 1** of a four-phase plan. RAG-grounded NL→SQL question answering (`/ask`)
+and NL→rule compilation are working end-to-end against real Wieland routing/BOM exports.
+
+| Phase | Scope | Status |
+|-------|-------|--------|
+| 1 | NL question -> grounded SQL -> plain-English answer (`/ask`). Proof of concept. | **Done** (this repo) |
+| 2 | Save/schedule validation checks as **Rules**; web UI to create, activate, run, export. | **Done** (this repo) |
+| 3 | Governance layer for controlled write-back (approval workflow, audit trail, role-based access via e.g. MCP) so validated fixes can be pushed, not just reported. | Not started |
+| 4 | Generalize the agent + RAG pipeline to other data domains (sales, inventory, quality). | Not started |
+
+### Not yet built
+- No persistent approval workflow beyond Draft -> Active/Inactive rule states already in `/governance`.
+- No write path to SAP/Databricks - the app is read-only by construction (see Security section).
+- Not load-tested at production row counts; large-table execution should be pushed down into
+  Databricks rather than pulled into DuckDB.
+- `DatabricksRestDataSource` is implemented but has not been run against a live warehouse in this
+  project - only `DATA_SOURCE=mock` has been exercised end-to-end.
+
+---
+
+## Sample Report Output
+
+[`example_report.json`](example_report.json) shows the shape returned by `GET /report` and
+`GET /report/export?format=json` - one object per detected anomaly, each carrying the offending
+material/routing/BOM key, the wrong value, the source SAP table/field, a business explanation, and
+a recommended action. Use it as a reference when building a downstream consumer (e.g. a scheduled
+export into a shared drive or ticketing system).
 
 ---
 
@@ -153,6 +227,8 @@ npm run dev           # runs backend (:8000) and frontend (:5173) concurrently
 ```
 
 Then open `http://127.0.0.1:5173` (app) and `http://127.0.0.1:8000/admin` (monitoring console).
+No login is required for either in mock mode - `/admin` streams live run history, rule counters,
+and logs via SSE (`/api/admin/stream`), useful for watching a `Run all` execute in real time.
 
 ### Manual setup
 
