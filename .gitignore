@@ -19,3 +19,6 @@ node_modules/
 .playwright-cli/
 data/*.xlsx
 "current session memory for future work.txt"
+
+**/dist
+**/.DS_Store
